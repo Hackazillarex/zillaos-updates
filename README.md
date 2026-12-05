@@ -2,7 +2,30 @@
 
 OTA update repository for [ZillaStrike](https://github.com/Hackazillarex) on the M5Stack Cardputer Zero.
 
-## Updating ZillaStrike
+## Upgrading from v4.x or Earlier
+
+If your Cardputer Zero is running ZillaStrike v4.x or earlier, you don't have the built-in OTA updater yet. Follow these steps from a computer on the same network as your Cardputer:
+
+```bash
+# 1. Download the latest ZillaStrike
+curl -fsSL https://raw.githubusercontent.com/Hackazillarex/zillaos-updates/main/zillastrike.py -o ~/Downloads/zillastrike.py
+
+# 2. Copy it to your Cardputer (replace <cardputer-ip> with your device's IP)
+scp ~/Downloads/zillastrike.py pi@<cardputer-ip>:/tmp/zillastrike
+
+# 3. Install and restart
+ssh -t pi@<cardputer-ip> "sudo cp /tmp/zillastrike /usr/local/bin/zillastrike && sudo chmod 755 /usr/local/bin/zillastrike && sudo systemctl restart zillastrike"
+
+# 4. Install radar dependencies (esptool + pyserial for T-Dongle support)
+ssh -t pi@<cardputer-ip> "sudo pip install --break-system-packages esptool pyserial"
+
+# 5. Create the firmware directory
+ssh -t pi@<cardputer-ip> "sudo mkdir -p /usr/local/share/zillastrike"
+```
+
+After this, your Cardputer will have v5.0.0 with the built-in OTA updater. All future updates can be done directly from **Settings → Check for Updates**.
+
+## Updating ZillaStrike (v5.0.0+)
 
 ZillaStrike v5.0.0+ has built-in OTA updates.
 
@@ -13,13 +36,12 @@ ZillaStrike v5.0.0+ has built-in OTA updates.
 
 ### Manual Update
 
-If OTA isn't working, you can update manually:
+If OTA isn't working, you can update manually from a computer on the same network:
 
 ```bash
-# From a computer on the same network as your Cardputer:
-curl -fsSL https://raw.githubusercontent.com/Hackazillarex/zillaos-updates/main/zillastrike.py -o zillastrike.py
-scp ~/Downloads/zillastrike.py pi@<cardputer-ip>:/tmp/
-ssh pi@<cardputer-ip> "sudo cp /tmp/zillastrike.py /usr/local/bin/zillastrike && sudo chmod 755 /usr/local/bin/zillastrike && sudo systemctl restart zillastrike"
+curl -fsSL https://raw.githubusercontent.com/Hackazillarex/zillaos-updates/main/zillastrike.py -o ~/Downloads/zillastrike.py
+scp ~/Downloads/zillastrike.py pi@<cardputer-ip>:/tmp/zillastrike
+ssh -t pi@<cardputer-ip> "sudo cp /tmp/zillastrike /usr/local/bin/zillastrike && sudo chmod 755 /usr/local/bin/zillastrike && sudo systemctl restart zillastrike"
 ```
 
 ---
