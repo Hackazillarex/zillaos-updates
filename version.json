@@ -1,0 +1,5 @@
+{
+  "zillastrike_version": "5.0.0",
+  "dongle_fw_version": "1.0.0",
+  "changelog": "v5.0.0 — WiFi Radar\n- T-Dongle S3 CSI-based motion/presence detection\n- Real-time radar TUI with motion history\n- OTA update system\n- Auto-detect dongle on USB"
+}
