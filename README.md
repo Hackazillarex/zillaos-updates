@@ -15,15 +15,9 @@ scp ~/Downloads/zillastrike.py pi@<cardputer-ip>:/tmp/zillastrike
 
 # 3. Install and restart
 ssh -t pi@<cardputer-ip> "sudo cp /tmp/zillastrike /usr/local/bin/zillastrike && sudo chmod 755 /usr/local/bin/zillastrike && sudo systemctl restart zillastrike"
-
-# 4. Install radar dependencies (esptool + pyserial for T-Dongle support)
-ssh -t pi@<cardputer-ip> "sudo pip install --break-system-packages esptool pyserial"
-
-# 5. Create the firmware directory
-ssh -t pi@<cardputer-ip> "sudo mkdir -p /usr/local/share/zillastrike"
 ```
 
-After this, your Cardputer will have v5.0.0 with the built-in OTA updater. All future updates can be done directly from **Settings → Check for Updates**.
+That's it — the update includes everything (WiFi Radar, OTA updater, all tools). All future updates can be done directly from **Settings → Check for Updates** on the Cardputer.
 
 ## Updating ZillaStrike (v5.0.0+)
 
