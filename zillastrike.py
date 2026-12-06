@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.0"
+VERSION = "5.5.1"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","misc"]
@@ -4147,8 +4147,11 @@ def bloodhound_menu(stdscr):
             show_msg(stdscr, "enum4linux-ng not installed!", 7)
             return
         h, w = stdscr.getmaxyx()
-        target = get_input(stdscr, "Target IP:")
+        target = get_input(stdscr, "Target IP (single host):")
         if not target: return
+        # Strip CIDR notation — enum4linux needs a single IP
+        if "/" in target:
+            target = target.split("/")[0]
 
         mode = pick_list(stdscr, "Scan Type", [
             ("All (-A) — full enum", "all"),
@@ -4268,7 +4271,12 @@ def bloodhound_menu(stdscr):
             sz = os.path.getsize(outfile) if os.path.exists(outfile) else 0
             if sz > 10:
                 plog("green", f"[+] Collection done — {sz} bytes → {outfile}")
-                plog("blue", "[*] Import this JSON into BloodHound CE for graph analysis")
+                pretty = _glh_pretty(outfile)
+                if pretty:
+                    print("")
+                    print(pretty)
+                else:
+                    plog("blue", "[*] Import this JSON into BloodHound CE for graph analysis")
             else:
                 plog("red", "[!] No data collected (need sudo / nothing to map)")
                 try: os.remove(outfile)
@@ -4279,6 +4287,172 @@ def bloodhound_menu(stdscr):
             plog("yellow", "[Stopped]")
         except Exception as e:
             plog("red", f"[!] Error: {e}")
+        print("\nPress any key...")
+        wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+    def glh_remote(stdscr):
+        """Deploy and run GoLinHound on remote Linux/Mac hosts via SSH."""
+        GLH_BASE_URL = "https://github.com/RantaSec/golinhound/releases/latest/download"
+        # Get target info
+        target = get_input(stdscr, "Target IP:")
+        if not target: return
+        if "/" in target:
+            target = target.split("/")[0]
+        ssh_user = get_input(stdscr, "SSH Username:")
+        if not ssh_user: return
+
+        auth_items = [("Password", "pw"), ("SSH Key (default)", "key")]
+        auth = pick_list(stdscr, "SSH Auth Method", auth_items)
+        if not auth: return
+
+        ssh_pass = ""
+        ssh_cmd_prefix = ""
+        scp_cmd_prefix = ""
+        if auth == "pw":
+            ssh_pass = get_input(stdscr, "SSH Password:")
+            if not ssh_pass: return
+            # Check sshpass available
+            if shutil.which("sshpass"):
+                ssh_cmd_prefix = f"sshpass -p '{ssh_pass}' ssh -o StrictHostKeyChecking=no"
+                scp_cmd_prefix = f"sshpass -p '{ssh_pass}' scp -o StrictHostKeyChecking=no"
+            else:
+                show_msg(stdscr, "sshpass not found! Install: sudo apt install sshpass", 7)
+                return
+        else:
+            ssh_cmd_prefix = "ssh -o StrictHostKeyChecking=no"
+            scp_cmd_prefix = "scp -o StrictHostKeyChecking=no"
+
+        curses.endwin()
+        plog("yellow", f"[*] Remote GoLinHound — {ssh_user}@{target}")
+
+        # Step 1: Detect remote OS and arch
+        plog("blue", "[1/5] Detecting remote platform...")
+        try:
+            r = subprocess.run(
+                f"{ssh_cmd_prefix} {ssh_user}@{target} 'uname -s && uname -m'",
+                shell=True, capture_output=True, text=True, timeout=15)
+            if r.returncode != 0:
+                plog("red", f"[!] SSH failed: {r.stderr.strip()[:200]}")
+                print("\nPress any key..."); wait_key()
+                stdscr.refresh(); curses.doupdate(); return
+            parts = r.stdout.strip().split("\n")
+            if len(parts) < 2:
+                plog("red", f"[!] Unexpected uname output: {r.stdout.strip()}")
+                print("\nPress any key..."); wait_key()
+                stdscr.refresh(); curses.doupdate(); return
+            remote_os = parts[0].lower()    # linux or darwin
+            remote_arch = parts[1].strip()  # x86_64, aarch64, arm64
+        except subprocess.TimeoutExpired:
+            plog("red", "[!] SSH connection timed out")
+            print("\nPress any key..."); wait_key()
+            stdscr.refresh(); curses.doupdate(); return
+
+        # Map arch names
+        arch_map = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64", "amd64": "amd64"}
+        go_arch = arch_map.get(remote_arch, remote_arch)
+        go_os = "darwin" if "darwin" in remote_os else "linux"
+        bin_name = f"golinhound-{go_os}-{go_arch}"
+        plog("green", f"    → {go_os}/{go_arch} ({remote_arch})")
+
+        # Step 2: Check if we have the binary locally cached, or download
+        cache_dir = f"{LOOT_DIR}/bloodhound/.glh_cache"
+        os.makedirs(cache_dir, exist_ok=True)
+        cached_bin = f"{cache_dir}/{bin_name}"
+
+        if not os.path.isfile(cached_bin):
+            plog("blue", f"[2/5] Downloading {bin_name}...")
+            dl_url = f"{GLH_BASE_URL}/{bin_name}"
+            dl = subprocess.run(
+                f"wget -q -O '{cached_bin}' '{dl_url}'",
+                shell=True, capture_output=True, text=True, timeout=60)
+            if dl.returncode != 0 or not os.path.isfile(cached_bin) or os.path.getsize(cached_bin) < 1000:
+                plog("red", f"[!] Download failed for {bin_name}")
+                plog("yellow", f"    URL: {dl_url}")
+                plog("yellow", f"    This arch may not have a prebuilt binary")
+                try: os.remove(cached_bin)
+                except: pass
+                print("\nPress any key..."); wait_key()
+                stdscr.refresh(); curses.doupdate(); return
+            os.chmod(cached_bin, 0o755)
+            plog("green", f"    → Cached {bin_name}")
+        else:
+            plog("green", f"[2/5] Using cached {bin_name}")
+
+        # Step 3: SCP binary to target
+        plog("blue", "[3/5] Deploying to target...")
+        remote_path = "/tmp/.glh_collect"
+        scp = subprocess.run(
+            f"{scp_cmd_prefix} '{cached_bin}' {ssh_user}@{target}:{remote_path}",
+            shell=True, capture_output=True, text=True, timeout=30)
+        if scp.returncode != 0:
+            plog("red", f"[!] SCP failed: {scp.stderr.strip()[:200]}")
+            print("\nPress any key..."); wait_key()
+            stdscr.refresh(); curses.doupdate(); return
+        # Make executable on target
+        subprocess.run(
+            f"{ssh_cmd_prefix} {ssh_user}@{target} 'chmod +x {remote_path}'",
+            shell=True, capture_output=True, timeout=10)
+
+        # Step 4: Run GoLinHound remotely
+        plog("blue", "[4/5] Running GoLinHound on target...")
+        plog("yellow", "      (needs sudo on target)")
+        try:
+            r = subprocess.run(
+                f"{ssh_cmd_prefix} {ssh_user}@{target} 'sudo {remote_path} collect 2>/dev/null'",
+                shell=True, capture_output=True, text=True, timeout=300)
+            json_out = r.stdout.strip()
+
+            # Clean up remote binary
+            subprocess.run(
+                f"{ssh_cmd_prefix} {ssh_user}@{target} 'rm -f {remote_path}'",
+                shell=True, capture_output=True, timeout=10)
+
+            if not json_out or len(json_out) < 10:
+                plog("red", "[!] No data collected (need sudo / nothing to map)")
+                if r.stderr.strip():
+                    plog("yellow", f"    stderr: {r.stderr.strip()[:200]}")
+                print("\nPress any key..."); wait_key()
+                stdscr.refresh(); curses.doupdate(); return
+
+            # Step 5: Save output locally
+            # Try to get hostname from the JSON
+            hostname = target
+            try:
+                data = json.loads(json_out)
+                for n in data.get("graph", {}).get("nodes", []):
+                    if "SSHComputer" in str(n.get("kinds", [])):
+                        hostname = n.get("properties", {}).get("FQDN", target)
+                        break
+            except: pass
+
+            outfile = loot_path("bloodhound", f"glh_remote_{hostname}")
+            with open(outfile, "w") as f:
+                f.write(json_out)
+
+            sz = len(json_out)
+            plog("green", f"[5/5] Collected {sz} bytes from {hostname}")
+            plog("green", f"      → {outfile}")
+
+            # Pretty-print
+            pretty = _glh_pretty(outfile)
+            if pretty:
+                print("")
+                print(pretty)
+
+        except subprocess.TimeoutExpired:
+            plog("red", "[!] Collection timed out (5 min)")
+            subprocess.run(
+                f"{ssh_cmd_prefix} {ssh_user}@{target} 'rm -f {remote_path}'",
+                shell=True, capture_output=True, timeout=10)
+        except KeyboardInterrupt:
+            plog("yellow", "[Stopped]")
+            subprocess.run(
+                f"{ssh_cmd_prefix} {ssh_user}@{target} 'rm -f {remote_path}'",
+                shell=True, capture_output=True, timeout=10)
+        except Exception as e:
+            plog("red", f"[!] Error: {e}")
+
         print("\nPress any key...")
         wait_key()
         stdscr.refresh(); curses.doupdate()
@@ -4314,6 +4488,96 @@ def bloodhound_menu(stdscr):
         wait_key()
         stdscr.refresh(); curses.doupdate()
 
+    def _glh_pretty(filepath):
+        """Pretty-print GoLinHound JSON output."""
+        try:
+            with open(filepath) as f:
+                data = json.load(f)
+        except:
+            return None
+        graph = data.get("graph", {})
+        nodes = graph.get("nodes", [])
+        edges = graph.get("edges", [])
+        if not nodes:
+            return None
+
+        lines = []
+        # Build node lookup
+        node_map = {}
+        for n in nodes:
+            nid = n.get("id", "")
+            props = n.get("properties", {})
+            kind = n.get("kinds", [""])[0].replace("GLH_", "")
+            name = props.get("name", props.get("FQDN", nid[:12]))
+            node_map[nid] = {"kind": kind, "name": name}
+
+        # Group: computers and users
+        computers = [n for n in nodes if "SSHComputer" in str(n.get("kinds", []))]
+        users = [n for n in nodes if "SSHUser" in str(n.get("kinds", []))]
+
+        lines.append("═══ GoLinHound Report ═══")
+        lines.append("")
+
+        for comp in computers:
+            cid = comp["id"]
+            cname = comp.get("properties", {}).get("FQDN", comp.get("properties", {}).get("name", "?"))
+            lines.append(f"╔═ Host: {cname}")
+
+            # Find users on this host
+            host_users = [u for u in users if u["id"].endswith(f"@{cid}")]
+            if host_users:
+                lines.append("║")
+                lines.append("║  Users:")
+                for u in host_users:
+                    uname = u.get("properties", {}).get("name", "?")
+                    # Find edges for this user
+                    uid = u["id"]
+                    user_edges = [e for e in edges if e.get("start", {}).get("value") == uid]
+                    perms = []
+                    for e in user_edges:
+                        ek = e.get("kind", "").replace("GLH_", "")
+                        props = e.get("properties", {})
+                        if ek == "CanSudo":
+                            cmds = props.get("Commands", "")
+                            pw = "no password" if not props.get("PasswordRequired", True) else "password required"
+                            perms.append(f"sudo ({pw})")
+                            # Show sudo commands
+                            for cmd_line in cmds.split("\n"):
+                                cmd_line = cmd_line.strip()
+                                if cmd_line:
+                                    perms.append(f"  → {cmd_line}")
+                        elif ek == "IsRoot":
+                            perms.append("ROOT")
+                        elif ek == "HasPrivateKey":
+                            keyfile = props.get("Path", "")
+                            enc = props.get("Encrypted", "?")
+                            perms.append(f"SSH key: {keyfile} (encrypted={enc})")
+                        else:
+                            perms.append(ek)
+
+                    lines.append(f"║    {uname}")
+                    for p in perms:
+                        lines.append(f"║      {p}")
+
+            # Find SSH trust edges (HasAuthorizedKey, etc.)
+            trust_edges = [e for e in edges
+                          if e.get("start", {}).get("value") == cid
+                          and "Impersonate" not in e.get("kind", "")]
+            if trust_edges:
+                lines.append("║")
+                lines.append("║  Trust Relationships:")
+                for e in trust_edges:
+                    ek = e.get("kind", "").replace("GLH_", "")
+                    target_id = e.get("end", {}).get("value", "")
+                    target_name = node_map.get(target_id, {}).get("name", target_id[:20])
+                    lines.append(f"║    {ek} → {target_name}")
+
+            lines.append("╚═══════════════════════")
+            lines.append("")
+
+        lines.append(f"Total: {len(computers)} hosts, {len(users)} users, {len(edges)} edges")
+        return "\n".join(lines)
+
     def view_loot(stdscr):
         """Browse BloodHound loot directory."""
         bh_dir = f"{LOOT_DIR}/bloodhound"
@@ -4333,7 +4597,18 @@ def bloodhound_menu(stdscr):
             items.append((label, fp))
         choice = pick_list(stdscr, "BloodHound Loot", items)
         if not choice: return
-        # Show file contents (or info for zip)
+        # Try GoLinHound pretty-print first
+        if "golinhound" in choice or "glh" in choice:
+            pretty = _glh_pretty(choice)
+            if pretty:
+                curses.endwin()
+                print(f"\n\033[1;31m[ZillaStrike]\033[0m GoLinHound Report\n")
+                print(pretty)
+                print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
+                wait_key()
+                stdscr.refresh(); curses.doupdate()
+                return
+        # Fallback: zip listing or raw output
         if choice.endswith(".zip"):
             run_cmd_quick(stdscr, f"unzip -l '{choice}'")
         else:
@@ -4349,7 +4624,8 @@ def bloodhound_menu(stdscr):
         items = [
             ("─── Collect ───", None),
             (f"AD Recon (BloodHound) [{bh_ok}]", "bh_collect"),
-            (f"Linux/SSH (GoLinHound) [{glh_ok}]", "glh_collect"),
+            (f"Linux/SSH Local (GoLinHound) [{glh_ok}]", "glh_collect"),
+            (f"Linux/SSH Remote (via SSH)", "glh_remote"),
             (f"Windows/SMB (enum4linux) [{e4l_ok}]", "e4l_collect"),
             (f"GoLinHound Merge", "glh_merge"),
             ("─── Loot ───", None),
@@ -4364,6 +4640,7 @@ def bloodhound_menu(stdscr):
         if action is None: return
         if action == "bh_collect": bh_collect(stdscr)
         elif action == "glh_collect": glh_collect(stdscr)
+        elif action == "glh_remote": glh_remote(stdscr)
         elif action == "e4l_collect": e4l_collect(stdscr)
         elif action == "glh_merge": glh_merge(stdscr)
         elif action == "view_loot": view_loot(stdscr)
