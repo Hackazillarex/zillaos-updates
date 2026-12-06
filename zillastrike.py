@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.1"
+VERSION = "5.5.2"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","misc"]
@@ -1705,6 +1705,8 @@ def loot_browser(stdscr):
         (f"Fuzzing         ({count_loot('fuzz')} files)", "fuzz"),
         (f"BLE             ({count_loot('ble')} files)", "ble"),
         (f"Responder       ({count_loot('responder')} files)", "responder"),
+        (f"Impacket        ({count_loot('impacket')} files)", "impacket"),
+        (f"BloodHound      ({count_loot('bloodhound')} files)", "bloodhound"),
         (f"Misc            ({count_loot('misc')} files)", "misc"),
         ("Clean Handshakes (remove empty)", "clean_hs"),
         ("Browse All Loot", "all"),
