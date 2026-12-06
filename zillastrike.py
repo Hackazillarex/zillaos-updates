@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.2"
+VERSION = "5.5.3"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","misc"]
@@ -1624,28 +1624,141 @@ def file_browser(stdscr, start_path="/home/pi"):
         elif k in (27, ord('z'), ord('Z')): return
         elif k in (ord('q'), ord('Q')): return
 
+def glh_pretty(filepath):
+    """Pretty-print GoLinHound OpenGraph JSON into readable report lines."""
+    try:
+        with open(filepath) as f:
+            data = json.load(f)
+    except:
+        return None
+    graph = data.get("graph", {})
+    nodes = graph.get("nodes", [])
+    edges = graph.get("edges", [])
+    if not nodes:
+        return None
+
+    lines = []
+    node_map = {}
+    for n in nodes:
+        nid = n.get("id", "")
+        props = n.get("properties", {})
+        kind = n.get("kinds", [""])[0].replace("GLH_", "")
+        name = props.get("name", props.get("FQDN", nid[:12]))
+        node_map[nid] = {"kind": kind, "name": name}
+
+    computers = [n for n in nodes if "SSHComputer" in str(n.get("kinds", []))]
+    users = [n for n in nodes if "SSHUser" in str(n.get("kinds", []))]
+
+    lines.append("═══GoLinHound Report═══")
+    lines.append("")
+
+    for comp in computers:
+        cid = comp["id"]
+        cname = comp.get("properties", {}).get("FQDN", comp.get("properties", {}).get("name", "?"))
+        lines.append(f"╔═ Host: {cname}")
+
+        host_users = [u for u in users if u["id"].endswith(f"@{cid}")]
+        if host_users:
+            lines.append("║")
+            lines.append("║  Users:")
+            for u in host_users:
+                uname = u.get("properties", {}).get("name", "?")
+                uid = u["id"]
+                user_edges = [e for e in edges if e.get("start", {}).get("value") == uid]
+                perms = []
+                for e in user_edges:
+                    ek = e.get("kind", "").replace("GLH_", "")
+                    props = e.get("properties", {})
+                    if ek == "CanSudo":
+                        cmds = props.get("Commands", "")
+                        pw = "no password" if not props.get("PasswordRequired", True) else "password required"
+                        perms.append(f"sudo ({pw})")
+                        for cmd_line in cmds.split("\n"):
+                            cmd_line = cmd_line.strip()
+                            if cmd_line:
+                                perms.append(f"  > {cmd_line}")
+                    elif ek == "IsRoot":
+                        perms.append("ROOT")
+                    elif ek == "HasPrivateKey":
+                        keyfile = props.get("Path", "")
+                        enc = props.get("Encrypted", "?")
+                        perms.append(f"SSH key: {keyfile} (enc={enc})")
+                    else:
+                        perms.append(ek)
+
+                lines.append(f"║    {uname}")
+                for p in perms:
+                    lines.append(f"║      {p}")
+
+        trust_edges = [e for e in edges
+                      if e.get("start", {}).get("value") == cid
+                      and "Impersonate" not in e.get("kind", "")]
+        if trust_edges:
+            lines.append("║")
+            lines.append("║  Trust Relationships:")
+            for e in trust_edges:
+                ek = e.get("kind", "").replace("GLH_", "")
+                target_id = e.get("end", {}).get("value", "")
+                target_name = node_map.get(target_id, {}).get("name", target_id[:20])
+                lines.append(f"║    {ek} > {target_name}")
+
+        lines.append("╚═══════════════════════")
+        lines.append("")
+
+    lines.append(f"Total: {len(computers)} hosts, {len(users)} users, {len(edges)} edges")
+    return lines
+
 def view_file(stdscr, path):
-    """View a text file with scrolling."""
+    """View a text file with scrolling. Pretty-prints GoLinHound JSON."""
+    fname = os.path.basename(path)
+    # Try GoLinHound pretty-print for bloodhound JSON files
+    if "golinhound" in fname or "glh" in fname:
+        pretty = glh_pretty(path)
+        if pretty:
+            lines = [l + "\n" for l in pretty]
+            _scroll_view(stdscr, lines, f"GoLinHound: {fname}")
+            return
+    # Try pretty-printing any JSON file
+    if path.endswith(".json") or path.endswith(".txt"):
+        try:
+            with open(path, 'r') as f:
+                raw = f.read(200)
+            if '"graph"' in raw and '"nodes"' in raw:
+                pretty = glh_pretty(path)
+                if pretty:
+                    lines = [l + "\n" for l in pretty]
+                    _scroll_view(stdscr, lines, f"GoLinHound: {fname}")
+                    return
+        except: pass
+    # Default: raw text view
     try:
         with open(path, 'r', errors='replace') as f:
-            lines = f.readlines()[:500]  # Cap at 500 lines
+            lines = f.readlines()[:500]
     except:
         show_msg(stdscr, "Cannot read file", 7); return
+    _scroll_view(stdscr, lines, f"{fname} ({len(lines)} lines)")
 
+def _scroll_view(stdscr, lines, title):
+    """Scrollable text viewer for loot and reports."""
     top = 0
     while True:
         stdscr.clear(); h, w = stdscr.getmaxyx(); draw_header(stdscr, w)
-        fname = os.path.basename(path)
-        try: stdscr.addnstr(1, 1, f"{fname} ({len(lines)} lines)", w-2, curses.color_pair(7))
+        try: stdscr.addnstr(1, 1, title[:w-2], w-2, curses.color_pair(7))
         except curses.error: pass
-        for i in range(min(h-4, len(lines)-top)):
+        vis = h - 4
+        for i in range(min(vis, len(lines)-top)):
             try: stdscr.addnstr(i+2, 0, lines[top+i].rstrip()[:w], curses.color_pair(3))
             except curses.error: pass
-        draw_footer(stdscr, h, w, "F/X Scroll  Z Back")
+        # Show scroll position
+        if len(lines) > vis:
+            pct = int((top / max(1, len(lines)-vis)) * 100) if len(lines) > vis else 100
+            draw_footer(stdscr, h, w, f"F/X Scroll  Z Back  [{pct}%]")
+        else:
+            draw_footer(stdscr, h, w, "Z Back")
         stdscr.refresh()
         k = stdscr.getch()
         if k in (curses.KEY_UP, ord('f'), ord('F')): top = max(0, top-1)
-        elif k in (curses.KEY_DOWN, ord('x'), ord('X')): top = min(max(0,len(lines)-(h-4)), top+1)
+        elif k in (curses.KEY_DOWN, ord('x'), ord('X')): top = min(max(0,len(lines)-vis), top+1)
         elif k in (27, ord('z'), ord('Z'), ord('q'), ord('Q')): return
 
 # ── Loot Browser ───────────────────────────────────────
@@ -4273,12 +4386,11 @@ def bloodhound_menu(stdscr):
             sz = os.path.getsize(outfile) if os.path.exists(outfile) else 0
             if sz > 10:
                 plog("green", f"[+] Collection done — {sz} bytes → {outfile}")
-                pretty = _glh_pretty(outfile)
-                if pretty:
-                    print("")
-                    print(pretty)
-                else:
-                    plog("blue", "[*] Import this JSON into BloodHound CE for graph analysis")
+                print("\nPress any key to view report...")
+                wait_key()
+                stdscr.refresh(); curses.doupdate()
+                view_file(stdscr, outfile)
+                return
             else:
                 plog("red", "[!] No data collected (need sudo / nothing to map)")
                 try: os.remove(outfile)
@@ -4436,11 +4548,11 @@ def bloodhound_menu(stdscr):
             plog("green", f"[5/5] Collected {sz} bytes from {hostname}")
             plog("green", f"      → {outfile}")
 
-            # Pretty-print
-            pretty = _glh_pretty(outfile)
-            if pretty:
-                print("")
-                print(pretty)
+            print("\nPress any key to view report...")
+            wait_key()
+            stdscr.refresh(); curses.doupdate()
+            view_file(stdscr, outfile)
+            return
 
         except subprocess.TimeoutExpired:
             plog("red", "[!] Collection timed out (5 min)")
@@ -4490,96 +4602,6 @@ def bloodhound_menu(stdscr):
         wait_key()
         stdscr.refresh(); curses.doupdate()
 
-    def _glh_pretty(filepath):
-        """Pretty-print GoLinHound JSON output."""
-        try:
-            with open(filepath) as f:
-                data = json.load(f)
-        except:
-            return None
-        graph = data.get("graph", {})
-        nodes = graph.get("nodes", [])
-        edges = graph.get("edges", [])
-        if not nodes:
-            return None
-
-        lines = []
-        # Build node lookup
-        node_map = {}
-        for n in nodes:
-            nid = n.get("id", "")
-            props = n.get("properties", {})
-            kind = n.get("kinds", [""])[0].replace("GLH_", "")
-            name = props.get("name", props.get("FQDN", nid[:12]))
-            node_map[nid] = {"kind": kind, "name": name}
-
-        # Group: computers and users
-        computers = [n for n in nodes if "SSHComputer" in str(n.get("kinds", []))]
-        users = [n for n in nodes if "SSHUser" in str(n.get("kinds", []))]
-
-        lines.append("═══ GoLinHound Report ═══")
-        lines.append("")
-
-        for comp in computers:
-            cid = comp["id"]
-            cname = comp.get("properties", {}).get("FQDN", comp.get("properties", {}).get("name", "?"))
-            lines.append(f"╔═ Host: {cname}")
-
-            # Find users on this host
-            host_users = [u for u in users if u["id"].endswith(f"@{cid}")]
-            if host_users:
-                lines.append("║")
-                lines.append("║  Users:")
-                for u in host_users:
-                    uname = u.get("properties", {}).get("name", "?")
-                    # Find edges for this user
-                    uid = u["id"]
-                    user_edges = [e for e in edges if e.get("start", {}).get("value") == uid]
-                    perms = []
-                    for e in user_edges:
-                        ek = e.get("kind", "").replace("GLH_", "")
-                        props = e.get("properties", {})
-                        if ek == "CanSudo":
-                            cmds = props.get("Commands", "")
-                            pw = "no password" if not props.get("PasswordRequired", True) else "password required"
-                            perms.append(f"sudo ({pw})")
-                            # Show sudo commands
-                            for cmd_line in cmds.split("\n"):
-                                cmd_line = cmd_line.strip()
-                                if cmd_line:
-                                    perms.append(f"  → {cmd_line}")
-                        elif ek == "IsRoot":
-                            perms.append("ROOT")
-                        elif ek == "HasPrivateKey":
-                            keyfile = props.get("Path", "")
-                            enc = props.get("Encrypted", "?")
-                            perms.append(f"SSH key: {keyfile} (encrypted={enc})")
-                        else:
-                            perms.append(ek)
-
-                    lines.append(f"║    {uname}")
-                    for p in perms:
-                        lines.append(f"║      {p}")
-
-            # Find SSH trust edges (HasAuthorizedKey, etc.)
-            trust_edges = [e for e in edges
-                          if e.get("start", {}).get("value") == cid
-                          and "Impersonate" not in e.get("kind", "")]
-            if trust_edges:
-                lines.append("║")
-                lines.append("║  Trust Relationships:")
-                for e in trust_edges:
-                    ek = e.get("kind", "").replace("GLH_", "")
-                    target_id = e.get("end", {}).get("value", "")
-                    target_name = node_map.get(target_id, {}).get("name", target_id[:20])
-                    lines.append(f"║    {ek} → {target_name}")
-
-            lines.append("╚═══════════════════════")
-            lines.append("")
-
-        lines.append(f"Total: {len(computers)} hosts, {len(users)} users, {len(edges)} edges")
-        return "\n".join(lines)
-
     def view_loot(stdscr):
         """Browse BloodHound loot directory."""
         bh_dir = f"{LOOT_DIR}/bloodhound"
@@ -4599,22 +4621,10 @@ def bloodhound_menu(stdscr):
             items.append((label, fp))
         choice = pick_list(stdscr, "BloodHound Loot", items)
         if not choice: return
-        # Try GoLinHound pretty-print first
-        if "golinhound" in choice or "glh" in choice:
-            pretty = _glh_pretty(choice)
-            if pretty:
-                curses.endwin()
-                print(f"\n\033[1;31m[ZillaStrike]\033[0m GoLinHound Report\n")
-                print(pretty)
-                print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
-                wait_key()
-                stdscr.refresh(); curses.doupdate()
-                return
-        # Fallback: zip listing or raw output
         if choice.endswith(".zip"):
             run_cmd_quick(stdscr, f"unzip -l '{choice}'")
         else:
-            run_cmd_quick(stdscr, f"head -100 '{choice}'")
+            view_file(stdscr, choice)
 
     # ── Main loop ──
     while True:
