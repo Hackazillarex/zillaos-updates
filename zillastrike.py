@@ -4,10 +4,10 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.4.1"
+VERSION = "5.5.0"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
-LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","misc"]
+LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","misc"]
 HISTORY_FILE = "/home/pi/.zillastrike_history.json"
 WEB_PID_FILE = "/tmp/zillawebserver.pid"
 # ── OTA Config ────────────────────────────────────────
@@ -4018,6 +4018,359 @@ def impacket_menu(stdscr):
         elif action == "wmiexec": imp_exec(stdscr, "wmiexec")
         elif action == "relay": imp_relay(stdscr)
 
+# ── BloodHound / GoLinHound / enum4linux-ng ────────────
+GOLINHOUND_BIN = "/usr/local/bin/golinhound"
+GOLINHOUND_URL = "https://github.com/RantaSec/golinhound/releases/latest/download/golinhound-linux-arm64"
+ENUM4LINUX_DIR = "/opt/enum4linux-ng"
+
+def bloodhound_menu(stdscr):
+    """BloodHound AD recon, GoLinHound Linux/SSH, enum4linux-ng Windows workgroup."""
+
+    def plog(color, msg):
+        colors = {"red": "31", "green": "32", "blue": "34", "yellow": "33", "cyan": "36", "white": "37"}
+        c = colors.get(color, "37")
+        print(f"\033[1;{c}m{msg}\033[0m")
+        sys.stdout.flush()
+
+    def bh_installed():
+        """Check if bloodhound-ce-python or bloodhound-python is on PATH."""
+        for cmd in ["bloodhound-ce-python", "bloodhound-python"]:
+            try:
+                r = subprocess.run(f"which {cmd} 2>/dev/null", shell=True,
+                                   capture_output=True, text=True, timeout=5)
+                if r.returncode == 0 and r.stdout.strip():
+                    return r.stdout.strip()
+            except: pass
+        return None
+
+    def glh_installed():
+        return os.path.isfile(GOLINHOUND_BIN) and os.access(GOLINHOUND_BIN, os.X_OK)
+
+    def e4l_installed():
+        """Check if enum4linux-ng is installed."""
+        script = os.path.join(ENUM4LINUX_DIR, "enum4linux-ng.py")
+        if os.path.isfile(script):
+            return script
+        # Check PATH too
+        for cmd in ["enum4linux-ng", "enum4linux-ng.py"]:
+            try:
+                r = subprocess.run(f"which {cmd} 2>/dev/null", shell=True,
+                                   capture_output=True, text=True, timeout=5)
+                if r.returncode == 0 and r.stdout.strip():
+                    return r.stdout.strip()
+            except: pass
+        return None
+
+    def install_bloodhound(stdscr):
+        curses.endwin()
+        plog("yellow", "[*] Installing bloodhound-ce (Python)...")
+        plog("blue", "[*] This may take a few minutes on Pi Zero")
+        try:
+            r = subprocess.run(
+                "sudo pip install bloodhound-ce --break-system-packages 2>&1 | tail -10",
+                shell=True, capture_output=True, text=True, timeout=600)
+            print(r.stdout)
+            if r.returncode != 0:
+                plog("yellow", "[*] Trying legacy bloodhound package...")
+                r = subprocess.run(
+                    "sudo pip install bloodhound --break-system-packages 2>&1 | tail -10",
+                    shell=True, capture_output=True, text=True, timeout=600)
+                print(r.stdout)
+            if bh_installed():
+                plog("green", "[+] BloodHound Python installed!")
+            else:
+                plog("red", "[!] Install completed but binary not found")
+                plog("blue", "    Try: sudo pip install bloodhound-ce --break-system-packages")
+        except subprocess.TimeoutExpired:
+            plog("red", "[!] Install timed out — Pi Zero is slow, try again")
+        except Exception as e:
+            plog("red", f"[!] Error: {e}")
+        print("\nPress any key...")
+        wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+    def install_golinhound(stdscr):
+        curses.endwin()
+        plog("yellow", "[*] Downloading GoLinHound (arm64)...")
+        try:
+            r = subprocess.run(
+                f"sudo wget -q -O {GOLINHOUND_BIN} {GOLINHOUND_URL} && sudo chmod +x {GOLINHOUND_BIN}",
+                shell=True, capture_output=True, text=True, timeout=120)
+            if r.returncode == 0 and glh_installed():
+                plog("green", "[+] GoLinHound installed!")
+            else:
+                plog("red", f"[!] Download failed: {r.stderr[:100]}")
+        except subprocess.TimeoutExpired:
+            plog("red", "[!] Download timed out")
+        except Exception as e:
+            plog("red", f"[!] Error: {e}")
+        print("\nPress any key...")
+        wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+    def install_enum4linux(stdscr):
+        curses.endwin()
+        plog("yellow", "[*] Installing enum4linux-ng...")
+        try:
+            if not os.path.isdir(ENUM4LINUX_DIR):
+                r = subprocess.run(
+                    ["sudo", "git", "clone", "https://github.com/cddmp/enum4linux-ng", ENUM4LINUX_DIR],
+                    capture_output=True, text=True, timeout=120)
+                if r.returncode != 0:
+                    plog("red", f"[!] Clone failed: {r.stderr[:100]}")
+                    print("\nPress any key..."); wait_key()
+                    stdscr.refresh(); curses.doupdate(); return
+            plog("blue", "[*] Installing Python deps...")
+            r = subprocess.run(
+                f"cd {ENUM4LINUX_DIR} && sudo pip install -r requirements.txt --break-system-packages 2>&1 | tail -5",
+                shell=True, capture_output=True, text=True, timeout=300)
+            print(r.stdout)
+            # Also install smbclient if missing
+            subprocess.run("sudo apt-get install -y smbclient 2>&1 | tail -3",
+                          shell=True, capture_output=True, text=True, timeout=120)
+            if e4l_installed():
+                plog("green", "[+] enum4linux-ng installed!")
+            else:
+                plog("red", "[!] Install completed but script not found")
+        except subprocess.TimeoutExpired:
+            plog("red", "[!] Install timed out")
+        except Exception as e:
+            plog("red", f"[!] Error: {e}")
+        print("\nPress any key...")
+        wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+    def e4l_collect(stdscr):
+        """Enumerate Windows/Samba host without AD."""
+        e4l_bin = e4l_installed()
+        if not e4l_bin:
+            show_msg(stdscr, "enum4linux-ng not installed!", 7)
+            return
+        h, w = stdscr.getmaxyx()
+        target = get_input(stdscr, "Target IP:")
+        if not target: return
+
+        mode = pick_list(stdscr, "Scan Type", [
+            ("All (-A) — full enum", "all"),
+            ("Users + Groups", "ug"),
+            ("Shares + Policies", "sp"),
+            ("OS + Sessions", "os"),
+            ("Custom flags...", "custom"),
+        ])
+        if not mode: return
+
+        # Auth (optional for null sessions)
+        auth = pick_list(stdscr, "Authentication", [
+            ("Null Session (anonymous)", "null"),
+            ("Username + Password", "cred"),
+            ("NTLM Hash", "hash"),
+        ])
+        if auth is None: return
+
+        cred = ""
+        if auth == "cred":
+            user = get_input(stdscr, "Username:")
+            if not user: return
+            pw = get_input(stdscr, "Password:")
+            if not pw: return
+            cred = f"-u '{user}' -p '{pw}'"
+        elif auth == "hash":
+            user = get_input(stdscr, "Username:")
+            if not user: return
+            ntlm = get_input(stdscr, "NTLM hash:")
+            if not ntlm: return
+            cred = f"-u '{user}' -H '{ntlm}'"
+
+        flags = {
+            "all": "-A",
+            "ug": "-U -G -R",
+            "sp": "-S -P",
+            "os": "-O -L",
+        }
+        if mode == "custom":
+            fl = get_input(stdscr, "Flags (eg -U -G -S):")
+            if not fl: return
+            scan_flags = fl
+        else:
+            scan_flags = flags[mode]
+
+        outfile = loot_path("bloodhound", target)
+        cmd = f"python3 {e4l_bin} {scan_flags} {cred} {target} -oJ {outfile.replace('.txt','.json')}"
+        run_cmd(stdscr, cmd, cat="bloodhound", target=target, timeout_sec=300)
+
+    def bh_collect(stdscr):
+        """Collect AD data with bloodhound-python."""
+        bh_bin = bh_installed()
+        if not bh_bin:
+            show_msg(stdscr, "BloodHound not installed!", 7)
+            return
+        h, w = stdscr.getmaxyx()
+        domain = get_input(stdscr, "Domain (eg domain.local):")
+        if not domain: return
+        user = get_input(stdscr, "Username:")
+        if not user: return
+
+        auth = pick_list(stdscr, "Auth Method", [
+            ("Password", "pass"),
+            ("NTLM Hash", "hash"),
+            ("Kerberos (ccache)", "kerb"),
+        ])
+        if not auth: return
+
+        if auth == "pass":
+            pw = get_input(stdscr, "Password:")
+            if not pw: return
+            cred = f"-u '{user}' -p '{pw}'"
+        elif auth == "hash":
+            ntlm = get_input(stdscr, "NTLM hash (LM:NT):")
+            if not ntlm: return
+            cred = f"-u '{user}' --hashes '{ntlm}'"
+        else:
+            cred = f"-u '{user}' -k"
+
+        ns = get_input(stdscr, "DC/DNS IP (blank=auto):")
+        ns_flag = f"-ns {ns}" if ns else ""
+
+        collect = pick_list(stdscr, "Collection Method", [
+            ("All (recommended)", "all"),
+            ("Default (group/session/trust)", "default"),
+            ("DCOnly (no host contact)", "dconly"),
+            ("Custom...", "custom"),
+        ])
+        if not collect: return
+        if collect == "custom":
+            collect = get_input(stdscr, "Methods (eg Group,Session,ACL):")
+            if not collect: return
+
+        outdir = f"{LOOT_DIR}/bloodhound"
+        bh_name = os.path.basename(bh_bin)
+        cmd = f"cd {outdir} && {bh_bin} -d '{domain}' {cred} {ns_flag} -c {collect} --zip"
+        run_cmd(stdscr, cmd, cat="bloodhound", target=domain, timeout_sec=600)
+
+    def glh_collect(stdscr):
+        """Collect Linux/SSH attack paths with GoLinHound."""
+        if not glh_installed():
+            show_msg(stdscr, "GoLinHound not installed!", 7)
+            return
+        outfile = loot_path("bloodhound", "golinhound")
+        cmd = f"sudo {GOLINHOUND_BIN} collect"
+        curses.endwin()
+        plog("yellow", f"[*] Running GoLinHound local collection...")
+        plog("blue", f"[Output → {outfile}]")
+        plog("yellow", "[Ctrl+C to stop]\n")
+        try:
+            with open(outfile, "w") as f:
+                r = subprocess.run(cmd, shell=True, stdout=f, stderr=subprocess.PIPE,
+                                   text=True, timeout=300)
+                if r.stderr.strip():
+                    plog("yellow", f"[stderr] {r.stderr.strip()[:200]}")
+            # Check output
+            sz = os.path.getsize(outfile) if os.path.exists(outfile) else 0
+            if sz > 10:
+                plog("green", f"[+] Collection done — {sz} bytes → {outfile}")
+                plog("blue", "[*] Import this JSON into BloodHound CE for graph analysis")
+            else:
+                plog("red", "[!] No data collected (need sudo / nothing to map)")
+                try: os.remove(outfile)
+                except: pass
+        except subprocess.TimeoutExpired:
+            plog("red", "[!] Collection timed out")
+        except KeyboardInterrupt:
+            plog("yellow", "[Stopped]")
+        except Exception as e:
+            plog("red", f"[!] Error: {e}")
+        print("\nPress any key...")
+        wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+    def glh_merge(stdscr):
+        """Merge multiple GoLinHound JSON outputs."""
+        if not glh_installed():
+            show_msg(stdscr, "GoLinHound not installed!", 7)
+            return
+        bh_dir = f"{LOOT_DIR}/bloodhound"
+        jsons = glob.glob(f"{bh_dir}/*golinhound*.txt") + glob.glob(f"{bh_dir}/*golinhound*.json")
+        if len(jsons) < 2:
+            show_msg(stdscr, "Need 2+ GoLinHound files to merge", 7)
+            return
+        outfile = loot_path("bloodhound", "glh_merged")
+        cmd = f"cat {' '.join(jsons)} | {GOLINHOUND_BIN} merge"
+        curses.endwin()
+        plog("yellow", f"[*] Merging {len(jsons)} GoLinHound outputs...")
+        try:
+            with open(outfile, "w") as f:
+                r = subprocess.run(cmd, shell=True, stdout=f, stderr=subprocess.PIPE,
+                                   text=True, timeout=120)
+            sz = os.path.getsize(outfile) if os.path.exists(outfile) else 0
+            if sz > 10:
+                plog("green", f"[+] Merged → {outfile} ({sz} bytes)")
+            else:
+                plog("red", "[!] Merge produced no output")
+                try: os.remove(outfile)
+                except: pass
+        except Exception as e:
+            plog("red", f"[!] Error: {e}")
+        print("\nPress any key...")
+        wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+    def view_loot(stdscr):
+        """Browse BloodHound loot directory."""
+        bh_dir = f"{LOOT_DIR}/bloodhound"
+        if not os.path.isdir(bh_dir):
+            show_msg(stdscr, "No BloodHound loot yet", 7)
+            return
+        files = sorted(os.listdir(bh_dir), reverse=True)
+        if not files:
+            show_msg(stdscr, "No BloodHound loot files", 7)
+            return
+        items = []
+        for f in files[:30]:
+            fp = os.path.join(bh_dir, f)
+            try: sz = os.path.getsize(fp)
+            except: sz = 0
+            label = f"{f} ({sz//1024}K)" if sz > 1024 else f"{f} ({sz}B)"
+            items.append((label, fp))
+        choice = pick_list(stdscr, "BloodHound Loot", items)
+        if not choice: return
+        # Show file contents (or info for zip)
+        if choice.endswith(".zip"):
+            run_cmd_quick(stdscr, f"unzip -l '{choice}'")
+        else:
+            run_cmd_quick(stdscr, f"head -100 '{choice}'")
+
+    # ── Main loop ──
+    while True:
+        bh_ok = "✓" if bh_installed() else "✗"
+        glh_ok = "✓" if glh_installed() else "✗"
+        e4l_ok = "✓" if e4l_installed() else "✗"
+        loot_count = len(glob.glob(f"{LOOT_DIR}/bloodhound/*")) if os.path.isdir(f"{LOOT_DIR}/bloodhound") else 0
+
+        items = [
+            ("─── Collect ───", None),
+            (f"AD Recon (BloodHound) [{bh_ok}]", "bh_collect"),
+            (f"Linux/SSH (GoLinHound) [{glh_ok}]", "glh_collect"),
+            (f"Windows/SMB (enum4linux) [{e4l_ok}]", "e4l_collect"),
+            (f"GoLinHound Merge", "glh_merge"),
+            ("─── Loot ───", None),
+            (f"View Loot ({loot_count} files)", "view_loot"),
+            ("─── Install ───", None),
+            (f"Install BloodHound.py [{bh_ok}]", "install_bh"),
+            (f"Install GoLinHound [{glh_ok}]", "install_glh"),
+            (f"Install enum4linux-ng [{e4l_ok}]", "install_e4l"),
+        ]
+
+        action = pick_list(stdscr, "Attack Path Mapping", items)
+        if action is None: return
+        if action == "bh_collect": bh_collect(stdscr)
+        elif action == "glh_collect": glh_collect(stdscr)
+        elif action == "e4l_collect": e4l_collect(stdscr)
+        elif action == "glh_merge": glh_merge(stdscr)
+        elif action == "view_loot": view_loot(stdscr)
+        elif action == "install_bh": install_bloodhound(stdscr)
+        elif action == "install_glh": install_golinhound(stdscr)
+        elif action == "install_e4l": install_enum4linux(stdscr)
+
 # ── Main Menu ──────────────────────────────────────────
 MAIN_MENU = [
     # ─── ATTACK ───
@@ -4037,6 +4390,7 @@ MAIN_MENU = [
     {"name": "Web Recon",     "icon": "☄", "desc": "subfinder/httpx/gau",    "fn": webrecon_menu},
     {"name": "Vuln Scan",     "icon": "☠", "desc": "nuclei",                 "fn": vulnscan_menu},
     {"name": "Fuzzing",       "icon": "⚒", "desc": "ffuf/gobuster",          "fn": fuzz_menu},
+    {"name": "BloodHound",   "icon": "♛", "desc": "Attack path mapping",    "fn": bloodhound_menu},
     # ─── TOOLS ───
     {"cat": "TOOLS"},
     {"name": "Network",       "icon": "☷", "desc": "Utils & info",           "fn": network_menu},
