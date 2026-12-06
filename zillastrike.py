@@ -1286,27 +1286,42 @@ def vulnscan_menu(stdscr):
 # ── Fuzzing ────────────────────────────────────────────
 
 def _detect_wildcard(target):
-    """Probe target with a random path to detect wildcard/catch-all responses.
+    """Probe target to detect wildcard and WAF catch-all responses.
 
-    Returns (is_wildcard, response_length) — if the server returns 200 for
-    a clearly-bogus path, it's a wildcard and we return the body length so
-    gobuster can use --exclude-length to filter it out.
+    Sends 3 random paths (catches redirect wildcards) plus 3 common
+    wordlist paths (catches WAF blanket blocks like 403-for-everything).
+    Returns (is_wildcard, exclude_lengths) where exclude_lengths is a
+    comma-separated string of body sizes to pass to --exclude-length.
     """
     import random, string
-    bogus = ''.join(random.choices(string.ascii_lowercase, k=12))
-    url = f"{target.rstrip('/')}/{bogus}"
-    try:
-        result = subprocess.run(
-            ["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code} %{size_download}", url],
-            capture_output=True, text=True, timeout=10)
-        parts = result.stdout.strip().split()
-        if len(parts) == 2:
-            code, size = parts[0], parts[1]
-            if code == "200":
-                return True, int(size)
-    except Exception:
-        pass
-    return False, 0
+    sizes = {}  # status_code -> list of sizes
+    # Random paths — detect true wildcard (e.g. 301 catch-all)
+    probes = []
+    for _ in range(3):
+        probes.append(''.join(random.choices(string.ascii_lowercase, k=12)))
+    # Common wordlist paths — detect WAF blanket blocks (e.g. 403 on all)
+    probes.extend(["admin", "config", "backup"])
+    for path in probes:
+        url = f"{target.rstrip('/')}/{path}"
+        try:
+            result = subprocess.run(
+                ["curl", "-sk", "-o", "/dev/null", "-w",
+                 "%{http_code} %{size_download}", url],
+                capture_output=True, text=True, timeout=10)
+            parts = result.stdout.strip().split()
+            if len(parts) == 2:
+                code, size = parts[0], int(parts[1])
+                sizes.setdefault(code, []).append(size)
+        except Exception:
+            pass
+    # Any status code where all probes returned the same body size = noise
+    wc_sizes = set()
+    for code, sz_list in sizes.items():
+        if len(sz_list) >= 2 and len(set(sz_list)) == 1 and sz_list[0] > 0:
+            wc_sizes.add(sz_list[0])
+    if wc_sizes:
+        return True, ",".join(str(s) for s in sorted(wc_sizes))
+    return False, ""
 
 # Built-in 219-entry web directory wordlist (gzip+base64)
 _FUZZ_WORDLIST_B64 = (
@@ -1378,13 +1393,13 @@ def fuzz_menu(stdscr):
         stdscr.refresh(); curses.doupdate()
         return
 
-    # ── Get target ──
+    # ── Get target ──  (keep prompts short for 320px screen)
     if action == "gobdns":
-        prompt = "Domain (e.g. example.com)"
+        prompt = "Domain"
     elif action in ("ffuf_vhost", "gobvhost"):
-        prompt = "URL (e.g. http://10.0.0.1)"
+        prompt = "URL http://IP"
     else:
-        prompt = "URL (e.g. http://10.0.0.1)"
+        prompt = "URL http://IP"
     target = get_input(stdscr, prompt)
     if not target: return
     target = target.strip()
@@ -1458,9 +1473,17 @@ def fuzz_menu(stdscr):
 
     # ── Pre-detect wildcard for gobuster modes ──
     wc_detected = False
-    wc_size = 0
+    wc_sizes = ""
     if action.startswith("gob"):
-        wc_detected, wc_size = _detect_wildcard(target)
+        wc_detected, wc_sizes = _detect_wildcard(target)
+        if wc_detected:
+            curses.endwin()
+            plog("yellow", f"[WC] Wildcard detected — exclude-length: {wc_sizes}")
+            curses.doupdate()
+        else:
+            curses.endwin()
+            plog("green", "[WC] No wildcard detected")
+            curses.doupdate()
 
     # ── Build command ──
     if action == "ffuf":
@@ -1487,16 +1510,23 @@ def fuzz_menu(stdscr):
             cmd += f" -mc all -fc {fc}"
     elif action == "gobdir":
         cmd = f"gobuster dir -u {target} -w {wl} -t 10 --no-error -q"
-        if wc_detected and wc_size > 0:
-            cmd += f" --exclude-length {wc_size}"
+        if wc_detected:
+            cmd += " --wildcard"  # force past gobuster's own WC check
         if extensions:
             cmd += f" -x {extensions}"
+        if wc_detected and wc_sizes:
+            # Filter noise via grep (works on all gobuster versions)
+            patterns = "|".join(rf"\[Size: {s}\]" for s in wc_sizes.split(","))
+            cmd += f' | grep -vE "{patterns}"'
     elif action == "gobdns":
         cmd = f"gobuster dns -d {target} -w {wl} -t 10 --no-error -q --wildcard"
     elif action == "gobvhost":
         cmd = f"gobuster vhost -u {target} -w {wl} -t 10 --no-error -q"
-        if wc_detected and wc_size > 0:
-            cmd += f" --exclude-length {wc_size}"
+        if wc_detected:
+            cmd += " --wildcard"
+        if wc_detected and wc_sizes:
+            patterns = "|".join(rf"\[Size: {s}\]" for s in wc_sizes.split(","))
+            cmd += f' | grep -vE "{patterns}"'
 
     run_cmd(stdscr, cmd, "fuzz", target, 300)
 
