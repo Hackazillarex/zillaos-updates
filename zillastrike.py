@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.2.0"
+VERSION = "5.3.0"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","misc"]
@@ -1761,6 +1761,99 @@ def web_transfer_menu(stdscr):
         stdscr.refresh(); curses.doupdate()
 
 # ── Settings ───────────────────────────────────────────
+def _factory_reset(stdscr):
+    """Factory reset — restore device to fresh-image state."""
+    curses.endwin()
+    print("\033[1;31m")
+    print("╔══════════════════════════════════════╗")
+    print("║       ⚠  FACTORY RESET  ⚠           ║")
+    print("║                                      ║")
+    print("║  This will:                          ║")
+    print("║  • Remove first-boot flag            ║")
+    print("║  • Delete saved WiFi connections      ║")
+    print("║  • Regenerate SSH host keys on boot  ║")
+    print("║  • Reset password to default (pi)    ║")
+    print("╚══════════════════════════════════════╝")
+    print("\033[0m")
+
+    # Ask about loot
+    print("\033[1;33m[?] Also delete all loot files? (y/N): \033[0m", end="", flush=True)
+    try:
+        resp = input().strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print("\n\033[1;31m[!] Cancelled\033[0m")
+        print("\nPress any key..."); wait_key()
+        stdscr.refresh(); curses.doupdate()
+        return
+    delete_loot = resp in ("y", "yes")
+
+    # Final confirmation
+    print("\033[1;31m[!] ARE YOU SURE? Device will need re-setup after reboot.")
+    print("[!] Type YES to confirm: \033[0m", end="", flush=True)
+    try:
+        cfm = input().strip()
+    except (EOFError, KeyboardInterrupt):
+        cfm = ""
+    if cfm != "YES":
+        print("\033[1;32m[+] Cancelled — no changes made\033[0m")
+        print("\nPress any key..."); wait_key()
+        stdscr.refresh(); curses.doupdate()
+        return
+
+    errors = []
+    # 1. Remove first-boot flag
+    print("\033[1;34m[*] Removing first-boot flag...\033[0m")
+    r = subprocess.run("sudo rm -f /etc/zilla-firstboot-done", shell=True)
+    if r.returncode != 0: errors.append("first-boot flag")
+    else: print("\033[1;32m[+] First-boot flag removed\033[0m")
+
+    # 2. Delete WiFi connections
+    print("\033[1;34m[*] Deleting saved WiFi connections...\033[0m")
+    r = subprocess.run("sudo rm -f /etc/NetworkManager/system-connections/*", shell=True)
+    if r.returncode != 0: errors.append("WiFi connections")
+    else: print("\033[1;32m[+] WiFi connections deleted\033[0m")
+
+    # 3. Delete SSH host keys (regenerated on next boot)
+    print("\033[1;34m[*] Removing SSH host keys...\033[0m")
+    r = subprocess.run("sudo rm -f /etc/ssh/ssh_host_*", shell=True)
+    if r.returncode != 0: errors.append("SSH host keys")
+    else: print("\033[1;32m[+] SSH host keys removed (will regenerate on boot)\033[0m")
+
+    # 4. Reset password to default
+    print("\033[1;34m[*] Resetting pi password to default...\033[0m")
+    r = subprocess.run("echo 'pi:pi' | sudo chpasswd", shell=True)
+    if r.returncode != 0: errors.append("password reset")
+    else: print("\033[1;32m[+] Password reset to default (pi:pi)\033[0m")
+
+    # 5. Clear bash history
+    print("\033[1;34m[*] Clearing shell history...\033[0m")
+    subprocess.run("history -c 2>/dev/null; rm -f ~/.bash_history /home/pi/.bash_history", shell=True)
+    print("\033[1;32m[+] Shell history cleared\033[0m")
+
+    # 6. Optionally delete loot
+    if delete_loot:
+        print("\033[1;34m[*] Deleting loot files...\033[0m")
+        subprocess.run(f"rm -rf {LOOT_DIR}/*", shell=True)
+        ensure_loot()
+        print("\033[1;32m[+] Loot files deleted\033[0m")
+
+    if errors:
+        print(f"\033[1;33m[!] Warnings: failed to clean {', '.join(errors)}\033[0m")
+
+    print("\n\033[1;32m[+] Factory reset complete!\033[0m")
+    print("\033[1;33m[*] Reboot to start fresh setup.\033[0m")
+    print("\033[1;33m[?] Reboot now? (y/N): \033[0m", end="", flush=True)
+    try:
+        rb = input().strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        rb = ""
+    if rb in ("y", "yes"):
+        subprocess.run("sudo reboot", shell=True)
+    else:
+        print("\nPress any key..."); wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+
 def settings_menu(stdscr):
     action = pick_list(stdscr, "Settings", [
         ("System Info", "sysinfo"),
@@ -1770,12 +1863,16 @@ def settings_menu(stdscr):
         ("Uptime", "uptime"),
         ("Clear Loot Files", "clear_loot"),
         ("Check for Updates", "ota"),
+        ("Factory Reset", "factory"),
         ("Reboot", "reboot"),
         ("Shutdown", "shutdown"),
     ])
     if not action: return
     if action == "ota":
         ota_menu(stdscr)
+        return
+    if action == "factory":
+        _factory_reset(stdscr)
         return
     if action == "sysinfo":
         run_cmd_quick(stdscr,
