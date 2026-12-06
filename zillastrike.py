@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.3.0"
+VERSION = "5.4.0"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","misc"]
@@ -212,6 +212,13 @@ def wait_key():
         try: tty.setraw(fd); sys.stdin.read(1)
         finally: termios.tcsetattr(fd, termios.TCSADRAIN, old)
     except: input()
+
+def plog(color, msg):
+    """Print coloured log line (module-level helper)."""
+    colors = {"red": "31", "green": "32", "blue": "34", "yellow": "33"}
+    c = colors.get(color, "37")
+    print(f"\033[1;{c}m{msg}\033[0m")
+    sys.stdout.flush()
 
 # ── System Detection ───────────────────────────────────
 def get_wifi_ifaces():
@@ -1277,6 +1284,30 @@ def vulnscan_menu(stdscr):
     run_cmd(stdscr, f"nuclei -u {target}", "vuln", target, 600)
 
 # ── Fuzzing ────────────────────────────────────────────
+
+def _detect_wildcard(target):
+    """Probe target with a random path to detect wildcard/catch-all responses.
+
+    Returns (is_wildcard, response_length) — if the server returns 200 for
+    a clearly-bogus path, it's a wildcard and we return the body length so
+    gobuster can use --exclude-length to filter it out.
+    """
+    import random, string
+    bogus = ''.join(random.choices(string.ascii_lowercase, k=12))
+    url = f"{target.rstrip('/')}/{bogus}"
+    try:
+        result = subprocess.run(
+            ["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code} %{size_download}", url],
+            capture_output=True, text=True, timeout=10)
+        parts = result.stdout.strip().split()
+        if len(parts) == 2:
+            code, size = parts[0], parts[1]
+            if code == "200":
+                return True, int(size)
+    except Exception:
+        pass
+    return False, 0
+
 # Built-in 219-entry web directory wordlist (gzip+base64)
 _FUZZ_WORDLIST_B64 = (
     "H4sIAM6TFWsC/01US7LkJhDc911aE/YNHDET4c1sfIEJBCUJNz9TIHXffrKg9cILMhOJX2UVLOYSWmxO"
@@ -1425,6 +1456,12 @@ def fuzz_menu(stdscr):
         else:
             use_ac = False; fc = fc_choice
 
+    # ── Pre-detect wildcard for gobuster modes ──
+    wc_detected = False
+    wc_size = 0
+    if action.startswith("gob"):
+        wc_detected, wc_size = _detect_wildcard(target)
+
     # ── Build command ──
     if action == "ffuf":
         fuzz_url = target if "FUZZ" in target else f"{target.rstrip('/')}/FUZZ"
@@ -1449,13 +1486,17 @@ def fuzz_menu(stdscr):
         elif fc:
             cmd += f" -mc all -fc {fc}"
     elif action == "gobdir":
-        cmd = f"gobuster dir -u {target} -w {wl} -t 10 --no-error -q --wildcard"
+        cmd = f"gobuster dir -u {target} -w {wl} -t 10 --no-error -q"
+        if wc_detected and wc_size > 0:
+            cmd += f" --exclude-length {wc_size}"
         if extensions:
             cmd += f" -x {extensions}"
     elif action == "gobdns":
         cmd = f"gobuster dns -d {target} -w {wl} -t 10 --no-error -q --wildcard"
     elif action == "gobvhost":
         cmd = f"gobuster vhost -u {target} -w {wl} -t 10 --no-error -q"
+        if wc_detected and wc_size > 0:
+            cmd += f" --exclude-length {wc_size}"
 
     run_cmd(stdscr, cmd, "fuzz", target, 300)
 
