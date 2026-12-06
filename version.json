@@ -1,5 +1,5 @@
 {
-  "zillastrike_version": "5.1.0",
+  "zillastrike_version": "5.2.0",
   "dongle_fw_version": "1.0.0",
-  "changelog": "v5.1.0: NTLM Relay auto-starts Responder, fuzzing menu rebuilt with built-in wordlist, SMB signing scan fix, PTH command fix, Responder hash flow fix"
+  "changelog": "v5.2.0 — Fuzzing Fixes\n- ffuf auto-calibration (-ac) filters wildcard/catch-all false positives\n- Fixed vhost hostname extraction using urlparse\n- Gobuster --wildcard flag prevents error-out on catch-all sites\n- Smarter filter menu: Auto-Calibrate recommended by default\n\nv5.1.0 — NTLM Relay + Fuzzing\n- Auto-Responder in NTLM Relay (no second SSH needed)\n- Built-in 219-entry fuzzing wordlist\n- Wordlist picker + extension/filter menus\n- OTA update system"
 }

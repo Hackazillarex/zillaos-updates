@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.1.0"
+VERSION = "5.2.0"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","misc"]
@@ -1406,42 +1406,54 @@ def fuzz_menu(stdscr):
         if ext_choice != "none":
             extensions = ext_choice
 
-    # ── Filter codes for ffuf ──
+    # ── ffuf calibration / filter ──
     fc = "404"
+    use_ac = True  # auto-calibrate on by default
     if action.startswith("ffuf"):
-        fc_choice = pick_list(stdscr, "Filter Response Codes", [
-            ("Hide 404 only", "404"),
-            ("Hide 404,403", "404,403"),
-            ("Hide 404,403,500", "404,403,500"),
-            ("Show ALL codes", "none"),
+        fc_choice = pick_list(stdscr, "Wildcard Filter", [
+            ("Auto-Calibrate (recommended)", "ac"),
+            ("Manual: hide 404 only", "404"),
+            ("Manual: hide 404,403", "404,403"),
+            ("Manual: hide 404,403,500", "404,403,500"),
+            ("No filter (show all)", "none"),
         ])
         if not fc_choice: return
-        if fc_choice == "none":
-            fc = ""
+        if fc_choice == "ac":
+            use_ac = True; fc = ""
+        elif fc_choice == "none":
+            use_ac = False; fc = ""
+        else:
+            use_ac = False; fc = fc_choice
 
     # ── Build command ──
     if action == "ffuf":
         fuzz_url = target if "FUZZ" in target else f"{target.rstrip('/')}/FUZZ"
         cmd = f"ffuf -u {fuzz_url} -w {wl} -t 10 -c"
-        if fc:
-            cmd += f" -fc {fc}"
+        if use_ac:
+            cmd += " -ac"
+        elif fc:
+            cmd += f" -mc all -fc {fc}"
         if extensions:
             cmd += f" -e {extensions}"
     elif action == "ffuf_vhost":
-        # Extract hostname from URL
+        # Extract hostname from URL for Host header
         try:
-            host = target.split('//')[1].split('/')[0].split(':')[0]
-        except:
-            host = target
+            from urllib.parse import urlparse as _up
+            _parsed = _up(target)
+            host = _parsed.hostname or target
+        except Exception:
+            host = re.sub(r'^https?://', '', target).split('/')[0].split(':')[0]
         cmd = f"ffuf -u {target} -w {wl} -H 'Host: FUZZ.{host}' -t 10 -c"
-        if fc:
-            cmd += f" -fc {fc}"
+        if use_ac:
+            cmd += " -ac"
+        elif fc:
+            cmd += f" -mc all -fc {fc}"
     elif action == "gobdir":
-        cmd = f"gobuster dir -u {target} -w {wl} -t 10 --no-error -q"
+        cmd = f"gobuster dir -u {target} -w {wl} -t 10 --no-error -q --wildcard"
         if extensions:
             cmd += f" -x {extensions}"
     elif action == "gobdns":
-        cmd = f"gobuster dns -d {target} -w {wl} -t 10 --no-error -q"
+        cmd = f"gobuster dns -d {target} -w {wl} -t 10 --no-error -q --wildcard"
     elif action == "gobvhost":
         cmd = f"gobuster vhost -u {target} -w {wl} -t 10 --no-error -q"
 
