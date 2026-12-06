@@ -1,5 +1,5 @@
 {
-  "zillastrike_version": "5.3.0",
+  "zillastrike_version": "5.4.0",
   "dongle_fw_version": "1.0.0",
-  "changelog": "v5.3.0 — Factory Reset\n- Factory Reset in Settings menu\n- Removes first-boot flag, WiFi creds, SSH keys\n- Resets password to default, clears shell history\n- Optional loot deletion + reboot prompt\n\nv5.2.0 — Fuzzing Fixes\n- ffuf auto-calibration filters wildcard false positives\n- Fixed vhost hostname extraction\n- Gobuster --wildcard for catch-all tolerance\n\nv5.1.0 — NTLM Relay + Fuzzing\n- Auto-Responder in NTLM Relay\n- Built-in 219-entry fuzzing wordlist\n- OTA update system"
+  "changelog": "v5.4.0 — Fuzzing Overhaul\n- Fixed Install Wordlists crash (plog scope bug)\n- Gobuster: wildcard pre-detection with --exclude-length filtering\n- Removed --wildcard flag that flooded loot with false positives\n- Gobuster vhost: added wildcard size exclusion\n- Clean loot output on wildcard/catch-all sites\n\nv5.3.0 — Factory Reset\n- Factory Reset in Settings menu\n- Removes first-boot flag, WiFi creds, SSH keys\n- Resets password to default, clears shell history\n- Optional loot deletion + reboot prompt\n\nv5.2.0 — Fuzzing Fixes\n- ffuf auto-calibration filters wildcard false positives\n- Fixed vhost hostname extraction\n\nv5.1.0 — NTLM Relay + Fuzzing\n- Auto-Responder in NTLM Relay\n- Built-in 219-entry fuzzing wordlist\n- OTA update system"
 }
