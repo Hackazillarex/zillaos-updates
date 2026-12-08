@@ -4,10 +4,10 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.3"
+VERSION = "5.5.4"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
-LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","misc"]
+LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
 HISTORY_FILE = "/home/pi/.zillastrike_history.json"
 WEB_PID_FILE = "/tmp/zillawebserver.pid"
 # ── OTA Config ────────────────────────────────────────
@@ -1820,6 +1820,9 @@ def loot_browser(stdscr):
         (f"Responder       ({count_loot('responder')} files)", "responder"),
         (f"Impacket        ({count_loot('impacket')} files)", "impacket"),
         (f"BloodHound      ({count_loot('bloodhound')} files)", "bloodhound"),
+        (f"ExploitDB       ({count_loot('exploitdb')} files)", "exploitdb"),
+        (f"NetExec         ({count_loot('netexec')} files)", "netexec"),
+        (f"RouterSploit    ({count_loot('routersploit')} files)", "routersploit"),
         (f"Misc            ({count_loot('misc')} files)", "misc"),
         ("Clean Handshakes (remove empty)", "clean_hs"),
         ("Browse All Loot", "all"),
@@ -4660,6 +4663,398 @@ def bloodhound_menu(stdscr):
         elif action == "install_glh": install_golinhound(stdscr)
         elif action == "install_e4l": install_enum4linux(stdscr)
 
+# ── SearchSploit (Exploit-DB CLI) ─────────────────────
+def exploitdb_menu(stdscr):
+    """SearchSploit — match nmap results to known exploits."""
+    global HISTORY
+
+    def ss_installed():
+        try:
+            r = subprocess.run("which searchsploit 2>/dev/null", shell=True,
+                               capture_output=True, text=True, timeout=5)
+            return r.returncode == 0 and r.stdout.strip()
+        except: return False
+
+    def install_ss(stdscr):
+        curses.endwin()
+        print(f"\n\033[1;31m[ZillaStrike]\033[0m Installing exploitdb...")
+        try:
+            subprocess.run("sudo apt-get install -y exploitdb 2>&1 | tail -10",
+                           shell=True, timeout=300)
+            if ss_installed():
+                print(f"\033[1;32m[+] searchsploit installed!\033[0m")
+            else:
+                print(f"\033[1;31m[!] Install failed\033[0m")
+        except subprocess.TimeoutExpired:
+            print(f"\033[1;31m[!] Timed out\033[0m")
+        print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
+        wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+    ss_ok = "✓" if ss_installed() else "✗"
+
+    while True:
+        action = pick_list(stdscr, "ExploitDB / SearchSploit", [
+            ("Search by Keyword", "keyword"),
+            ("Search by CVE", "cve"),
+            ("Nmap Auto-Match", "nmap"),
+            ("Update Database", "update"),
+            (f"Install searchsploit [{ss_ok}]", "install"),
+        ])
+        if not action: return
+
+        if action == "install":
+            install_ss(stdscr)
+            ss_ok = "✓" if ss_installed() else "✗"
+            continue
+
+        if not ss_installed():
+            show_msg(stdscr, "searchsploit not installed!", 7)
+            continue
+
+        if action == "keyword":
+            term = get_input(stdscr, "Search term (e.g. apache 2.4)")
+            if not term: continue
+            run_cmd(stdscr, f"searchsploit {term}", "exploitdb", term.replace(" ", "_"), 60)
+
+        elif action == "cve":
+            cve = get_input(stdscr, "CVE ID (e.g. 2021-44228)")
+            if not cve: continue
+            run_cmd(stdscr, f"searchsploit --cve {cve}", "exploitdb", f"cve_{cve}", 60)
+
+        elif action == "nmap":
+            # Look for recent nmap XML output or ask for target
+            nmap_files = []
+            nmap_dir = f"{LOOT_DIR}/nmap"
+            if os.path.isdir(nmap_dir):
+                for f in sorted(os.listdir(nmap_dir), reverse=True)[:20]:
+                    if f.endswith(".xml"):
+                        nmap_files.append((f, os.path.join(nmap_dir, f)))
+            if nmap_files:
+                items = [(f, p) for f, p in nmap_files]
+                items.append(("Run New Nmap Scan", "new"))
+                choice = pick_list(stdscr, "Select Nmap XML", items)
+                if not choice: continue
+                if choice == "new":
+                    target = get_input(stdscr, "Target IP/host")
+                    if not target: continue
+                    add_history(HISTORY, "targets", target)
+                    xml_out = loot_path("nmap", f"sV_{target}").replace(".txt", ".xml")
+                    run_cmd(stdscr, f"nmap -sV -oX {xml_out} {target}", "nmap", f"sV_{target}", 300)
+                    if os.path.isfile(xml_out):
+                        run_cmd(stdscr, f"searchsploit --nmap {xml_out}", "exploitdb", f"match_{target}", 120)
+                else:
+                    run_cmd(stdscr, f"searchsploit --nmap {choice}", "exploitdb", f"match_{os.path.basename(choice)}", 120)
+            else:
+                target = get_input(stdscr, "Target IP/host")
+                if not target: continue
+                add_history(HISTORY, "targets", target)
+                xml_out = loot_path("nmap", f"sV_{target}").replace(".txt", ".xml")
+                curses.endwin()
+                print(f"\n\033[1;31m[ZillaStrike]\033[0m Running nmap -sV then auto-matching exploits...")
+                sys.stdout.flush()
+                try:
+                    subprocess.run(f"nmap -sV -oX {xml_out} {target} 2>&1 | tee {loot_path('nmap', f'sV_{target}')}",
+                                   shell=True, timeout=300)
+                except subprocess.TimeoutExpired: pass
+                except KeyboardInterrupt: pass
+                if os.path.isfile(xml_out):
+                    print(f"\n\033[1;32m[+] Matching exploits...\033[0m\n")
+                    outfile = loot_path("exploitdb", f"match_{target}")
+                    try:
+                        subprocess.run(f"searchsploit --nmap {xml_out} 2>&1 | tee {outfile}",
+                                       shell=True, timeout=120)
+                    except: pass
+                else:
+                    print(f"\033[1;31m[!] No XML output from nmap\033[0m")
+                print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
+                wait_key()
+                stdscr.refresh(); curses.doupdate()
+
+        elif action == "update":
+            run_cmd_quick(stdscr, "sudo searchsploit -u")
+
+# ── NetExec (CrackMapExec successor) ─────────────────
+def netexec_menu(stdscr):
+    """NetExec — network auth spray + lateral movement."""
+    global HISTORY
+
+    def nxc_installed():
+        for cmd in ["nxc", "netexec", "crackmapexec"]:
+            try:
+                r = subprocess.run(f"which {cmd} 2>/dev/null", shell=True,
+                                   capture_output=True, text=True, timeout=5)
+                if r.returncode == 0 and r.stdout.strip():
+                    return r.stdout.strip()
+            except: pass
+        return None
+
+    def install_nxc(stdscr):
+        curses.endwin()
+        print(f"\n\033[1;31m[ZillaStrike]\033[0m Installing NetExec...")
+        print(f"\033[1;33m[This may take a while on Pi Zero]\033[0m")
+        try:
+            subprocess.run("sudo pip install netexec --break-system-packages 2>&1 | tail -15",
+                           shell=True, timeout=600)
+            if nxc_installed():
+                print(f"\033[1;32m[+] NetExec installed!\033[0m")
+            else:
+                print(f"\033[1;31m[!] Install failed — try: sudo pipx install netexec\033[0m")
+        except subprocess.TimeoutExpired:
+            print(f"\033[1;31m[!] Timed out — Pi Zero is slow, try again\033[0m")
+        print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
+        wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+    nxc_bin = nxc_installed()
+    nxc_ok = "✓" if nxc_bin else "✗"
+    nxc_cmd = os.path.basename(nxc_bin) if nxc_bin else "nxc"
+
+    while True:
+        action = pick_list(stdscr, "NetExec", [
+            ("SMB Spray (password)", "smb_pass"),
+            ("SMB Spray (hash)", "smb_hash"),
+            ("SMB Enum Shares", "smb_shares"),
+            ("SSH Spray", "ssh"),
+            ("WinRM Spray", "winrm"),
+            ("SAM Dump (needs admin)", "sam"),
+            ("Command Exec", "exec"),
+            (f"Install NetExec [{nxc_ok}]", "install"),
+        ])
+        if not action: return
+
+        if action == "install":
+            install_nxc(stdscr)
+            nxc_bin = nxc_installed()
+            nxc_ok = "✓" if nxc_bin else "✗"
+            nxc_cmd = os.path.basename(nxc_bin) if nxc_bin else "nxc"
+            continue
+
+        if not nxc_installed():
+            show_msg(stdscr, "NetExec not installed!", 7)
+            continue
+
+        if action == "smb_pass":
+            target = get_input(stdscr, "Target IP/subnet")
+            if not target: continue
+            user = get_input(stdscr, "Username")
+            if not user: continue
+            pw = get_input(stdscr, "Password")
+            if not pw: continue
+            add_history(HISTORY, "targets", target)
+            run_cmd(stdscr, f"{nxc_cmd} smb {target} -u '{user}' -p '{pw}'",
+                    "netexec", f"smb_{target}", 300)
+
+        elif action == "smb_hash":
+            target = get_input(stdscr, "Target IP/subnet")
+            if not target: continue
+            user = get_input(stdscr, "Username")
+            if not user: continue
+            nthash = get_input(stdscr, "NTLM hash")
+            if not nthash: continue
+            add_history(HISTORY, "targets", target)
+            run_cmd(stdscr, f"{nxc_cmd} smb {target} -u '{user}' -H '{nthash}'",
+                    "netexec", f"smb_hash_{target}", 300)
+
+        elif action == "smb_shares":
+            target = get_input(stdscr, "Target IP/subnet")
+            if not target: continue
+            user = get_input(stdscr, "Username")
+            if not user: continue
+            pw = get_input(stdscr, "Password")
+            if not pw: continue
+            add_history(HISTORY, "targets", target)
+            run_cmd(stdscr, f"{nxc_cmd} smb {target} -u '{user}' -p '{pw}' --shares",
+                    "netexec", f"shares_{target}", 300)
+
+        elif action == "ssh":
+            target = get_input(stdscr, "Target IP/subnet")
+            if not target: continue
+            user = get_input(stdscr, "Username")
+            if not user: continue
+            pw = get_input(stdscr, "Password")
+            if not pw: continue
+            add_history(HISTORY, "targets", target)
+            run_cmd(stdscr, f"{nxc_cmd} ssh {target} -u '{user}' -p '{pw}'",
+                    "netexec", f"ssh_{target}", 300)
+
+        elif action == "winrm":
+            target = get_input(stdscr, "Target IP/subnet")
+            if not target: continue
+            user = get_input(stdscr, "Username")
+            if not user: continue
+            pw = get_input(stdscr, "Password")
+            if not pw: continue
+            add_history(HISTORY, "targets", target)
+            run_cmd(stdscr, f"{nxc_cmd} winrm {target} -u '{user}' -p '{pw}'",
+                    "netexec", f"winrm_{target}", 300)
+
+        elif action == "sam":
+            target = get_input(stdscr, "Target IP (admin access)")
+            if not target: continue
+            user = get_input(stdscr, "Username")
+            if not user: continue
+            pw = get_input(stdscr, "Password")
+            if not pw: continue
+            add_history(HISTORY, "targets", target)
+            run_cmd(stdscr, f"{nxc_cmd} smb {target} -u '{user}' -p '{pw}' --sam",
+                    "netexec", f"sam_{target}", 300)
+
+        elif action == "exec":
+            target = get_input(stdscr, "Target IP")
+            if not target: continue
+            user = get_input(stdscr, "Username")
+            if not user: continue
+            pw = get_input(stdscr, "Password")
+            if not pw: continue
+            cmd = get_input(stdscr, "Command to run")
+            if not cmd: continue
+            add_history(HISTORY, "targets", target)
+            run_cmd(stdscr, f"{nxc_cmd} smb {target} -u '{user}' -p '{pw}' -x '{cmd}'",
+                    "netexec", f"exec_{target}", 300)
+
+# ── RouterSploit ──────────────────────────────────────
+def routersploit_menu(stdscr):
+    """RouterSploit — exploit routers, cameras, IoT devices."""
+    global HISTORY
+
+    RSF_DIR = "/opt/routersploit"
+
+    def rsf_installed():
+        if os.path.isfile(f"{RSF_DIR}/rsf.py"):
+            return f"{RSF_DIR}/rsf.py"
+        try:
+            r = subprocess.run("which rsf.py 2>/dev/null", shell=True,
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except: pass
+        # Also check pip install
+        try:
+            r = subprocess.run("python3 -c 'import routersploit' 2>/dev/null", shell=True,
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode == 0:
+                return "routersploit"
+        except: pass
+        return None
+
+    def install_rsf(stdscr):
+        curses.endwin()
+        print(f"\n\033[1;31m[ZillaStrike]\033[0m Installing RouterSploit...")
+        try:
+            if not os.path.isdir(RSF_DIR):
+                print(f"\033[1;34m[*] Cloning repository...\033[0m")
+                r = subprocess.run(
+                    ["sudo", "git", "clone", "https://github.com/threat9/routersploit", RSF_DIR],
+                    capture_output=True, text=True, timeout=180)
+                if r.returncode != 0:
+                    print(f"\033[1;31m[!] Clone failed: {r.stderr[:100]}\033[0m")
+                    wait_key(); stdscr.refresh(); curses.doupdate(); return
+            print(f"\033[1;34m[*] Installing requirements...\033[0m")
+            subprocess.run(
+                f"cd {RSF_DIR} && sudo pip install -r requirements.txt --break-system-packages 2>&1 | tail -10",
+                shell=True, timeout=600)
+            if os.path.isfile(f"{RSF_DIR}/rsf.py"):
+                print(f"\033[1;32m[+] RouterSploit installed!\033[0m")
+            else:
+                print(f"\033[1;31m[!] Install may have failed\033[0m")
+        except subprocess.TimeoutExpired:
+            print(f"\033[1;31m[!] Timed out\033[0m")
+        print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
+        wait_key()
+        stdscr.refresh(); curses.doupdate()
+
+    rsf_ok = "✓" if rsf_installed() else "✗"
+
+    while True:
+        action = pick_list(stdscr, "RouterSploit", [
+            ("AutoPwn Scan", "autopwn"),
+            ("Scan Target", "scan"),
+            ("Brute Force Creds", "creds"),
+            ("Interactive Shell", "shell"),
+            (f"Install RouterSploit [{rsf_ok}]", "install"),
+        ])
+        if not action: return
+
+        if action == "install":
+            install_rsf(stdscr)
+            rsf_ok = "✓" if rsf_installed() else "✗"
+            continue
+
+        rsf = rsf_installed()
+        if not rsf:
+            show_msg(stdscr, "RouterSploit not installed!", 7)
+            continue
+
+        rsf_run = f"cd {RSF_DIR} && python3 rsf.py" if os.path.isfile(f"{RSF_DIR}/rsf.py") else "python3 -m routersploit"
+
+        if action == "autopwn":
+            target = get_input(stdscr, "Target IP")
+            if not target: continue
+            add_history(HISTORY, "targets", target)
+            outfile = loot_path("routersploit", f"autopwn_{target}")
+            curses.endwin()
+            print(f"\n\033[1;31m[ZillaStrike]\033[0m AutoPwn scanning {target}...")
+            print(f"\033[1;33m[Checks all exploits — this takes a while]\033[0m")
+            print(f"\033[1;33m[Ctrl+C to stop]\033[0m\n")
+            sys.stdout.flush()
+            # Run autopwn via expect-style input
+            rsf_cmds = f"use scanners/autopwn\\nset target {target}\\nrun\\nexit\\n"
+            cmd = f"echo -e '{rsf_cmds}' | {rsf_run} 2>&1 | tee {outfile}"
+            try: subprocess.run(cmd, shell=True, timeout=600)
+            except subprocess.TimeoutExpired: print(f"\n\033[1;33m[Timeout 10min]\033[0m")
+            except KeyboardInterrupt: print(f"\n\033[1;33m[Stopped]\033[0m")
+            try:
+                if os.path.getsize(outfile) == 0: os.remove(outfile)
+            except: pass
+            print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
+            wait_key()
+            stdscr.refresh(); curses.doupdate()
+
+        elif action == "scan":
+            target = get_input(stdscr, "Target IP")
+            if not target: continue
+            add_history(HISTORY, "targets", target)
+            # Let user pick scanner type
+            stype = pick_list(stdscr, "Scanner Type", [
+                ("All Vulnerabilities", "scanners/autopwn"),
+                ("Router-Specific", "scanners/routers/router_scan"),
+                ("Camera-Specific", "scanners/cameras/camera_scan"),
+                ("Misc Devices", "scanners/misc/misc_scan"),
+            ])
+            if not stype: continue
+            outfile = loot_path("routersploit", f"scan_{target}")
+            rsf_cmds = f"use {stype}\\nset target {target}\\nrun\\nexit\\n"
+            cmd = f"echo -e '{rsf_cmds}' | {rsf_run} 2>&1 | tee {outfile}"
+            run_cmd(stdscr, cmd, "routersploit", f"scan_{target}", 600)
+
+        elif action == "creds":
+            target = get_input(stdscr, "Target IP")
+            if not target: continue
+            add_history(HISTORY, "targets", target)
+            svc = pick_list(stdscr, "Service to Brute", [
+                ("HTTP Basic", "creds/http_basic_bruteforce"),
+                ("HTTP Form", "creds/http_form_bruteforce"),
+                ("SSH", "creds/ssh_bruteforce"),
+                ("Telnet", "creds/telnet_bruteforce"),
+                ("FTP", "creds/ftp_bruteforce"),
+                ("SNMP", "creds/snmp_bruteforce"),
+            ])
+            if not svc: continue
+            outfile = loot_path("routersploit", f"creds_{target}")
+            rsf_cmds = f"use {svc}\\nset target {target}\\nrun\\nexit\\n"
+            cmd = f"echo -e '{rsf_cmds}' | {rsf_run} 2>&1 | tee {outfile}"
+            run_cmd(stdscr, cmd, "routersploit", f"creds_{target}", 600)
+
+        elif action == "shell":
+            # Drop into interactive RouterSploit
+            curses.endwin()
+            print(f"\n\033[1;31m[ZillaStrike]\033[0m Launching RouterSploit shell...")
+            print(f"\033[1;33m[Type 'exit' to return to ZillaStrike]\033[0m\n")
+            try: subprocess.run(rsf_run, shell=True)
+            except KeyboardInterrupt: pass
+            stdscr.refresh(); curses.doupdate()
+
 # ── Main Menu ──────────────────────────────────────────
 MAIN_MENU = [
     # ─── ATTACK ───
@@ -4670,6 +5065,8 @@ MAIN_MENU = [
     {"name": "Net Hunter",    "icon": "◎", "desc": "Enum + cred spray",     "fn": nethunter_menu},
     {"name": "Responder",     "icon": "☇", "desc": "LLMNR/NBT-NS poisoner",  "fn": responder_menu},
     {"name": "Impacket",      "icon": "⛓", "desc": "Post-exploit/relay",     "fn": impacket_menu},
+    {"name": "NetExec",       "icon": "⚔", "desc": "Cred spray/lateral",     "fn": netexec_menu},
+    {"name": "RouterSploit",  "icon": "⌁", "desc": "Router/IoT exploit",     "fn": routersploit_menu},
     # ─── RECON ───
     {"cat": "RECON"},
     {"name": "WiFi Radar",   "icon": "◉", "desc": "CSI presence detect",  "fn": radar_menu},
@@ -4680,6 +5077,7 @@ MAIN_MENU = [
     {"name": "Vuln Scan",     "icon": "☠", "desc": "nuclei",                 "fn": vulnscan_menu},
     {"name": "Fuzzing",       "icon": "⚒", "desc": "ffuf/gobuster",          "fn": fuzz_menu},
     {"name": "BloodHound",   "icon": "♛", "desc": "Attack path mapping",    "fn": bloodhound_menu},
+    {"name": "ExploitDB",    "icon": "⚑", "desc": "Exploit search/match",   "fn": exploitdb_menu},
     # ─── TOOLS ───
     {"cat": "TOOLS"},
     {"name": "Network",       "icon": "☷", "desc": "Utils & info",           "fn": network_menu},
