@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.4"
+VERSION = "5.5.5"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -4677,10 +4677,16 @@ def exploitdb_menu(stdscr):
 
     def install_ss(stdscr):
         curses.endwin()
-        print(f"\n\033[1;31m[ZillaStrike]\033[0m Installing exploitdb...")
+        print(f"\n\033[1;31m[ZillaStrike]\033[0m Installing SearchSploit from GitLab...")
         try:
-            subprocess.run("sudo apt-get install -y exploitdb 2>&1 | tail -10",
-                           shell=True, timeout=300)
+            if not os.path.isdir("/opt/exploit-database"):
+                print(f"\033[1;34m[*] Cloning exploit-database repo...\033[0m")
+                subprocess.run("sudo git clone https://gitlab.com/exploit-database/exploitdb.git /opt/exploit-database 2>&1 | tail -5",
+                               shell=True, timeout=300)
+            # Symlink searchsploit into PATH
+            if os.path.isfile("/opt/exploit-database/searchsploit"):
+                subprocess.run("sudo ln -sf /opt/exploit-database/searchsploit /usr/local/bin/searchsploit",
+                               shell=True, timeout=10)
             if ss_installed():
                 print(f"\033[1;32m[+] searchsploit installed!\033[0m")
             else:
@@ -4792,14 +4798,21 @@ def netexec_menu(stdscr):
     def install_nxc(stdscr):
         curses.endwin()
         print(f"\n\033[1;31m[ZillaStrike]\033[0m Installing NetExec...")
-        print(f"\033[1;33m[This may take a while on Pi Zero]\033[0m")
+        print(f"\033[1;33m[This takes a while on Pi Zero — compiling from source]\033[0m")
         try:
-            subprocess.run("sudo pip install netexec --break-system-packages 2>&1 | tail -15",
-                           shell=True, timeout=600)
+            # Install pipx if needed
+            subprocess.run("sudo apt-get install -y pipx 2>&1 | tail -5",
+                           shell=True, timeout=120)
+            subprocess.run("sudo pipx ensurepath 2>&1", shell=True, timeout=10)
+            # Install via pipx from git (pip has no ARM wheels)
+            print(f"\033[1;34m[*] pipx install from GitHub (builds from source)...\033[0m")
+            subprocess.run("sudo PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install git+https://github.com/Pennyw0rth/NetExec 2>&1 | tail -15",
+                           shell=True, timeout=900)
             if nxc_installed():
                 print(f"\033[1;32m[+] NetExec installed!\033[0m")
             else:
-                print(f"\033[1;31m[!] Install failed — try: sudo pipx install netexec\033[0m")
+                print(f"\033[1;31m[!] Install failed\033[0m")
+                print(f"\033[1;33m[i] Manual: sudo pipx install git+https://github.com/Pennyw0rth/NetExec\033[0m")
         except subprocess.TimeoutExpired:
             print(f"\033[1;31m[!] Timed out — Pi Zero is slow, try again\033[0m")
         print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
@@ -4952,7 +4965,7 @@ def routersploit_menu(stdscr):
                     wait_key(); stdscr.refresh(); curses.doupdate(); return
             print(f"\033[1;34m[*] Installing requirements...\033[0m")
             subprocess.run(
-                f"cd {RSF_DIR} && sudo pip install -r requirements.txt --break-system-packages 2>&1 | tail -10",
+                f"cd {RSF_DIR} && sudo python3 -m pip install -r requirements.txt --break-system-packages 2>&1 | tail -10",
                 shell=True, timeout=600)
             if os.path.isfile(f"{RSF_DIR}/rsf.py"):
                 print(f"\033[1;32m[+] RouterSploit installed!\033[0m")
@@ -4986,7 +4999,7 @@ def routersploit_menu(stdscr):
             show_msg(stdscr, "RouterSploit not installed!", 7)
             continue
 
-        rsf_run = f"cd {RSF_DIR} && python3 rsf.py" if os.path.isfile(f"{RSF_DIR}/rsf.py") else "python3 -m routersploit"
+        rsf_run = f"python3 {RSF_DIR}/rsf.py" if os.path.isfile(f"{RSF_DIR}/rsf.py") else "python3 -m routersploit"
 
         if action == "autopwn":
             target = get_input(stdscr, "Target IP")
