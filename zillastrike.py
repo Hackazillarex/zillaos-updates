@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.6"
+VERSION = "5.5.7"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -4683,6 +4683,9 @@ def exploitdb_menu(stdscr):
                 print(f"\033[1;34m[*] Cloning exploit-database repo...\033[0m")
                 subprocess.run("sudo git clone --depth 1 https://gitlab.com/exploit-database/exploitdb.git /opt/exploit-database 2>&1 | tail -5",
                                shell=True, timeout=300)
+            # Install xmllint dependency
+            subprocess.run("sudo apt-get install -y libxml2-utils 2>&1 | tail -3",
+                           shell=True, timeout=60)
             # Symlink searchsploit into PATH
             if os.path.isfile("/opt/exploit-database/searchsploit"):
                 subprocess.run("sudo ln -sf /opt/exploit-database/searchsploit /usr/local/bin/searchsploit",
@@ -4817,7 +4820,7 @@ def netexec_menu(stdscr):
             # Install via pipx from git (pip has no ARM wheels)
             print(f"\033[1;34m[*] pipx install from GitHub (builds from source)...\033[0m")
             print(f"\033[1;33m[  Compiling aardwolf — may take 15-30 min on Pi Zero  ]\033[0m")
-            subprocess.run("sudo PATH=\"/root/.cargo/bin:$PATH\" PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install git+https://github.com/Pennyw0rth/NetExec 2>&1 | tail -15",
+            subprocess.run("sudo PATH=\"/root/.cargo/bin:$PATH\" PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force git+https://github.com/Pennyw0rth/NetExec 2>&1 | tail -15",
                            shell=True, timeout=2400)
             if nxc_installed():
                 print(f"\033[1;32m[+] NetExec installed!\033[0m")
@@ -5028,9 +5031,9 @@ def routersploit_menu(stdscr):
             print(f"\033[1;33m[Checks all exploits — this takes a while]\033[0m")
             print(f"\033[1;33m[Ctrl+C to stop]\033[0m\n")
             sys.stdout.flush()
-            # Run autopwn via expect-style input
+            # Run autopwn via script PTY wrapper
             rsf_cmds = f"use scanners/autopwn\\nset target {target}\\nrun\\nexit\\n"
-            cmd = f"echo -e '{rsf_cmds}' | {rsf_run} 2>&1 | tee {outfile}"
+            cmd = f"script -qc \"echo -e '{rsf_cmds}' | {rsf_run}\" {outfile}"
             try: subprocess.run(cmd, shell=True, timeout=600)
             except subprocess.TimeoutExpired: print(f"\n\033[1;33m[Timeout 10min]\033[0m")
             except KeyboardInterrupt: print(f"\n\033[1;33m[Stopped]\033[0m")
@@ -5055,7 +5058,7 @@ def routersploit_menu(stdscr):
             if not stype: continue
             outfile = loot_path("routersploit", f"scan_{target}")
             rsf_cmds = f"use {stype}\\nset target {target}\\nrun\\nexit\\n"
-            cmd = f"echo -e '{rsf_cmds}' | {rsf_run} 2>&1 | tee {outfile}"
+            cmd = f"script -qc \"echo -e '{rsf_cmds}' | {rsf_run}\" {outfile}"
             run_cmd(stdscr, cmd, "routersploit", f"scan_{target}", 600)
 
         elif action == "creds":
@@ -5073,7 +5076,7 @@ def routersploit_menu(stdscr):
             if not svc: continue
             outfile = loot_path("routersploit", f"creds_{target}")
             rsf_cmds = f"use {svc}\\nset target {target}\\nrun\\nexit\\n"
-            cmd = f"echo -e '{rsf_cmds}' | {rsf_run} 2>&1 | tee {outfile}"
+            cmd = f"script -qc \"echo -e '{rsf_cmds}' | {rsf_run}\" {outfile}"
             run_cmd(stdscr, cmd, "routersploit", f"creds_{target}", 600)
 
         elif action == "shell":
