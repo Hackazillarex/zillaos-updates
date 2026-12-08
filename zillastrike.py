@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.7"
+VERSION = "5.5.8"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -4800,36 +4800,30 @@ def netexec_menu(stdscr):
 
     def install_nxc(stdscr):
         curses.endwin()
-        print(f"\n\033[1;31m[ZillaStrike]\033[0m Installing NetExec...")
-        print(f"\033[1;33m[This takes a LONG time on Pi Zero — Rust + compile]\033[0m")
+        print(f"\n\033[1;31m[ZillaStrike]\033[0m Installing CrackMapExec via snap...")
+        print(f"\033[1;33m[NetExec can't compile on Pi Zero — using CrackMapExec]\033[0m")
         try:
-            # Install build deps + pipx
-            print(f"\033[1;34m[*] Installing build dependencies...\033[0m")
-            subprocess.run("sudo apt-get install -y pipx python3-dev libffi-dev libssl-dev build-essential cargo 2>&1 | tail -5",
+            # Install snapd if needed
+            print(f"\033[1;34m[*] Installing snapd...\033[0m")
+            subprocess.run("sudo apt-get install -y snapd 2>&1 | tail -5",
+                           shell=True, timeout=120)
+            # snapd needs a reboot on first install, but try anyway
+            subprocess.run("sudo systemctl enable --now snapd.socket 2>&1",
+                           shell=True, timeout=15)
+            subprocess.run("sudo snap install snapd 2>&1 | tail -3",
+                           shell=True, timeout=120)
+            # Install CrackMapExec
+            print(f"\033[1;34m[*] snap install crackmapexec...\033[0m")
+            r = subprocess.run("sudo snap install crackmapexec 2>&1 | tail -5",
                            shell=True, timeout=180)
-            subprocess.run("sudo pipx ensurepath 2>&1", shell=True, timeout=10)
-            # Check if Rust/cargo is available (needed for aardwolf)
-            rust_check = subprocess.run("which cargo", shell=True, capture_output=True)
-            if rust_check.returncode != 0:
-                print(f"\033[1;34m[*] Installing Rust compiler (needed for aardwolf dep)...\033[0m")
-                print(f"\033[1;33m[  This step alone can take 5-10 min on Pi Zero  ]\033[0m")
-                subprocess.run("curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sudo sh -s -- -y 2>&1 | tail -5",
-                               shell=True, timeout=600)
-                # Source cargo env for this session
-                os.environ["PATH"] = "/root/.cargo/bin:" + os.environ.get("PATH", "")
-            # Install via pipx from git (pip has no ARM wheels)
-            print(f"\033[1;34m[*] pipx install from GitHub (builds from source)...\033[0m")
-            print(f"\033[1;33m[  Compiling aardwolf — may take 15-30 min on Pi Zero  ]\033[0m")
-            subprocess.run("sudo PATH=\"/root/.cargo/bin:$PATH\" PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force git+https://github.com/Pennyw0rth/NetExec 2>&1 | tail -15",
-                           shell=True, timeout=2400)
             if nxc_installed():
-                print(f"\033[1;32m[+] NetExec installed!\033[0m")
+                print(f"\033[1;32m[+] CrackMapExec installed!\033[0m")
             else:
-                print(f"\033[1;31m[!] Install failed — try CrackMapExec snap instead:\033[0m")
-                print(f"\033[1;33m    sudo apt install snapd && sudo snap install crackmapexec\033[0m")
+                print(f"\033[1;33m[!] May need a reboot first — try:\033[0m")
+                print(f"\033[1;33m    sudo reboot\033[0m")
+                print(f"\033[1;33m    Then re-run install from menu\033[0m")
         except subprocess.TimeoutExpired:
-            print(f"\033[1;31m[!] Timed out — Pi Zero compile is very slow\033[0m")
-            print(f"\033[1;33m[i] Alternative: sudo apt install snapd && sudo snap install crackmapexec\033[0m")
+            print(f"\033[1;31m[!] Timed out\033[0m")
         print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
         wait_key()
         stdscr.refresh(); curses.doupdate()
@@ -4847,7 +4841,7 @@ def netexec_menu(stdscr):
             ("WinRM Spray", "winrm"),
             ("SAM Dump (needs admin)", "sam"),
             ("Command Exec", "exec"),
-            (f"Install NetExec [{nxc_ok}]", "install"),
+            (f"Install CrackMapExec [{nxc_ok}]", "install"),
         ])
         if not action: return
 
