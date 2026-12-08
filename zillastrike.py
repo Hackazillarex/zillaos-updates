@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.5"
+VERSION = "5.5.6"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -4681,7 +4681,7 @@ def exploitdb_menu(stdscr):
         try:
             if not os.path.isdir("/opt/exploit-database"):
                 print(f"\033[1;34m[*] Cloning exploit-database repo...\033[0m")
-                subprocess.run("sudo git clone https://gitlab.com/exploit-database/exploitdb.git /opt/exploit-database 2>&1 | tail -5",
+                subprocess.run("sudo git clone --depth 1 https://gitlab.com/exploit-database/exploitdb.git /opt/exploit-database 2>&1 | tail -5",
                                shell=True, timeout=300)
             # Symlink searchsploit into PATH
             if os.path.isfile("/opt/exploit-database/searchsploit"):
@@ -4798,23 +4798,35 @@ def netexec_menu(stdscr):
     def install_nxc(stdscr):
         curses.endwin()
         print(f"\n\033[1;31m[ZillaStrike]\033[0m Installing NetExec...")
-        print(f"\033[1;33m[This takes a while on Pi Zero — compiling from source]\033[0m")
+        print(f"\033[1;33m[This takes a LONG time on Pi Zero — Rust + compile]\033[0m")
         try:
-            # Install pipx if needed
-            subprocess.run("sudo apt-get install -y pipx 2>&1 | tail -5",
-                           shell=True, timeout=120)
+            # Install build deps + pipx
+            print(f"\033[1;34m[*] Installing build dependencies...\033[0m")
+            subprocess.run("sudo apt-get install -y pipx python3-dev libffi-dev libssl-dev build-essential cargo 2>&1 | tail -5",
+                           shell=True, timeout=180)
             subprocess.run("sudo pipx ensurepath 2>&1", shell=True, timeout=10)
+            # Check if Rust/cargo is available (needed for aardwolf)
+            rust_check = subprocess.run("which cargo", shell=True, capture_output=True)
+            if rust_check.returncode != 0:
+                print(f"\033[1;34m[*] Installing Rust compiler (needed for aardwolf dep)...\033[0m")
+                print(f"\033[1;33m[  This step alone can take 5-10 min on Pi Zero  ]\033[0m")
+                subprocess.run("curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sudo sh -s -- -y 2>&1 | tail -5",
+                               shell=True, timeout=600)
+                # Source cargo env for this session
+                os.environ["PATH"] = "/root/.cargo/bin:" + os.environ.get("PATH", "")
             # Install via pipx from git (pip has no ARM wheels)
             print(f"\033[1;34m[*] pipx install from GitHub (builds from source)...\033[0m")
-            subprocess.run("sudo PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install git+https://github.com/Pennyw0rth/NetExec 2>&1 | tail -15",
-                           shell=True, timeout=900)
+            print(f"\033[1;33m[  Compiling aardwolf — may take 15-30 min on Pi Zero  ]\033[0m")
+            subprocess.run("sudo PATH=\"/root/.cargo/bin:$PATH\" PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install git+https://github.com/Pennyw0rth/NetExec 2>&1 | tail -15",
+                           shell=True, timeout=2400)
             if nxc_installed():
                 print(f"\033[1;32m[+] NetExec installed!\033[0m")
             else:
-                print(f"\033[1;31m[!] Install failed\033[0m")
-                print(f"\033[1;33m[i] Manual: sudo pipx install git+https://github.com/Pennyw0rth/NetExec\033[0m")
+                print(f"\033[1;31m[!] Install failed — try CrackMapExec snap instead:\033[0m")
+                print(f"\033[1;33m    sudo apt install snapd && sudo snap install crackmapexec\033[0m")
         except subprocess.TimeoutExpired:
-            print(f"\033[1;31m[!] Timed out — Pi Zero is slow, try again\033[0m")
+            print(f"\033[1;31m[!] Timed out — Pi Zero compile is very slow\033[0m")
+            print(f"\033[1;33m[i] Alternative: sudo apt install snapd && sudo snap install crackmapexec\033[0m")
         print(f"\n\033[1;31m[ZillaStrike]\033[0m Press any key...")
         wait_key()
         stdscr.refresh(); curses.doupdate()
@@ -4967,6 +4979,11 @@ def routersploit_menu(stdscr):
             subprocess.run(
                 f"cd {RSF_DIR} && sudo python3 -m pip install -r requirements.txt --break-system-packages 2>&1 | tail -10",
                 shell=True, timeout=600)
+            # Install commonly missing deps explicitly
+            print(f"\033[1;34m[*] Installing extra deps (telnetlib3, etc)...\033[0m")
+            subprocess.run(
+                "sudo python3 -m pip install telnetlib3 future requests paramiko pysnmp pycryptodome --break-system-packages 2>&1 | tail -5",
+                shell=True, timeout=120)
             if os.path.isfile(f"{RSF_DIR}/rsf.py"):
                 print(f"\033[1;32m[+] RouterSploit installed!\033[0m")
             else:
