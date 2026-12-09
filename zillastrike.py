@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.8"
+VERSION = "5.5.9"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -4796,6 +4796,9 @@ def netexec_menu(stdscr):
                 if r.returncode == 0 and r.stdout.strip():
                     return r.stdout.strip()
             except: pass
+        # Check snap path directly (not in PATH until reboot)
+        if os.path.isfile("/snap/bin/crackmapexec"):
+            return "/snap/bin/crackmapexec"
         return None
 
     def install_nxc(stdscr):
@@ -4816,6 +4819,9 @@ def netexec_menu(stdscr):
             print(f"\033[1;34m[*] snap install crackmapexec...\033[0m")
             r = subprocess.run("sudo snap install crackmapexec 2>&1 | tail -5",
                            shell=True, timeout=180)
+            # Add snap bin to PATH for current session
+            if "/snap/bin" not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = os.environ.get("PATH", "") + ":/snap/bin"
             if nxc_installed():
                 print(f"\033[1;32m[+] CrackMapExec installed!\033[0m")
             else:
