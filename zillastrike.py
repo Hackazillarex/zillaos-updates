@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.12"
+VERSION = "5.5.13"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -4693,11 +4693,19 @@ def exploitdb_menu(stdscr):
             if os.path.isfile("/opt/exploit-database/searchsploit"):
                 subprocess.run("sudo ln -sf /opt/exploit-database/searchsploit /usr/local/bin/searchsploit",
                                shell=True, timeout=10)
-            # Fix .searchsploit_rc to point at correct path
+            # Write correct .searchsploit_rc so path warnings stop
             rc_file = "/opt/exploit-database/.searchsploit_rc"
-            if os.path.isfile(rc_file):
-                subprocess.run(f"sudo sed -i 's|package_array\\[.*exploitdb.*\\].*=.*|package_array[exploitdb]=\"/opt/exploit-database\"|' {rc_file}",
+            rc_content = 'path_array+=("/opt/exploit-database")\n'
+            try:
+                subprocess.run(f"echo '{rc_content.strip()}' | sudo tee {rc_file} >/dev/null",
                                shell=True, timeout=10)
+            except: pass
+            # Also put a copy in home dir (searchsploit checks both)
+            home_rc = os.path.expanduser("~/.searchsploit_rc")
+            try:
+                with open(home_rc, "w") as f:
+                    f.write(rc_content)
+            except: pass
             if ss_installed():
                 print(f"\033[1;32m[+] searchsploit installed!\033[0m")
             else:
