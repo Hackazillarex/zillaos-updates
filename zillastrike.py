@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.17"
+VERSION = "5.5.18"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -338,6 +338,33 @@ def get_my_ip():
         except: continue
     return "check 'ip a'"
 
+def show_upload_wordlist(stdscr, dest_dir="/usr/share/wordlists"):
+    """Show the exact SCP command to upload a custom wordlist from another machine."""
+    curses.endwin()
+    ip = get_my_ip()
+    user = os.environ.get("USER", "pi")
+    print()
+    print(f"\033[1;31m  ╔═══════════════════════════════╗\033[0m")
+    print(f"\033[1;31m  ║   Upload Custom Wordlist      ║\033[0m")
+    print(f"\033[1;31m  ╚═══════════════════════════════╝\033[0m")
+    print()
+    print(f"\033[1;33m  Run this on YOUR machine:\033[0m")
+    print()
+    print(f"\033[1;32m  scp ~/Downloads/YOUR_WORDLIST.txt {user}@{ip}:/tmp/\033[0m")
+    print()
+    print(f"\033[1;33m  Then on this device (or via SSH):\033[0m")
+    print()
+    print(f"\033[1;32m  sudo mv /tmp/YOUR_WORDLIST.txt {dest_dir}/\033[0m")
+    print()
+    print(f"\033[1;36m  Replace YOUR_WORDLIST.txt with your\033[0m")
+    print(f"\033[1;36m  actual filename.\033[0m")
+    print()
+    print(f"\033[1;33m  Destination: {dest_dir}/\033[0m")
+    print()
+    print("  Press any key...")
+    wait_key()
+    stdscr.refresh(); curses.doupdate()
+
 def scan_networks(iface):
     """Scan WiFi networks, return list of 'SSID  ch:CH  signal%  BSSID' strings."""
     # Force rescan on the specified interface first (must be managed mode)
@@ -521,6 +548,7 @@ def wifi_wizard(stdscr):
             ]
         else:
             menu.append(("⚠ Attacks need USB adapter", "no_mon_info"))
+        menu.append(("Upload Crack Wordlist", "upload_wl"))
         menu.append(("WiFi Status / Disconnect", "wifi_status"))
         menu.append(("Change MAC Address", "mac"))
 
@@ -532,7 +560,11 @@ def wifi_wizard(stdscr):
         action = pick_list(stdscr, label, menu)
         if not action: return
 
-        if action == "no_mon_info":
+        if action == "upload_wl":
+            show_upload_wordlist(stdscr, "/usr/share/wordlists")
+            continue
+
+        elif action == "no_mon_info":
             curses.endwin()
             print(f"\n\033[1;31m[ZillaStrike]\033[0m Monitor Mode Info")
             print(f"\n  Built-in WiFi ({scan_if}) = scanning only")
@@ -1363,8 +1395,14 @@ def fuzz_menu(stdscr):
         ("Gobuster — DNS Subdomain", "gobdns"),
         ("Gobuster — VHost Scan", "gobvhost"),
         ("Install Wordlists", "install_wl"),
+        ("Upload Custom Wordlist", "upload_wl"),
     ])
     if not action: return
+
+    # ── Upload custom wordlist ──
+    if action == "upload_wl":
+        show_upload_wordlist(stdscr, "/usr/share/wordlists")
+        return
 
     # ── Install wordlists option ──
     if action == "install_wl":
@@ -2247,9 +2285,27 @@ def nethunter_menu(stdscr):
 
     # ── Sub-action: FTP Spray ──
     def nh_ftp(stdscr):
+        nonlocal ftp_creds
         if not os.path.exists(scan_file):
             show_msg(stdscr, "Run Network Scan first!", 7)
             return
+
+        # Let user add custom creds before spraying
+        cred_action = pick_list(stdscr, "FTP Credentials", [
+            (f"Use defaults ({len(ftp_creds)} creds)", "default"),
+            ("Add user:pass first", "add"),
+        ])
+        if not cred_action: return
+
+        if cred_action == "add":
+            new_cred = get_input(stdscr, "user:pass")
+            if new_cred and ":" in new_cred:
+                ftp_creds.append(new_cred.strip())
+                show_msg(stdscr, f"Added! Now {len(ftp_creds)} creds", 3)
+            elif new_cred:
+                show_msg(stdscr, "Format: user:pass", 7)
+                return
+
         curses.endwin()
 
         ts = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
@@ -2658,25 +2714,38 @@ def networm_menu(stdscr):
         return
 
     # ── Credential list (editable) ──
+    default_creds = [
+        "root:root", "root:password", "root:12345", "root:toor",
+        "admin:admin", "admin:password", "admin:12345",
+        "test:test", "oracle:oracle", "postgres:postgres",
+        "pi:raspberry", "pi:pi",
+    ]
     cred_choice = pick_list(stdscr, "Credentials", [
-        ("Default list", "default"),
-        ("Custom creds", "custom"),
+        (f"Default list ({len(default_creds)} creds)", "default"),
+        ("Add user:pass to defaults", "add"),
+        ("Custom creds only", "custom"),
     ])
     if not cred_choice:
         return
 
-    if cred_choice == "custom":
+    if cred_choice == "add":
+        new_cred = get_input(stdscr, "user:pass")
+        if new_cred and ":" in new_cred:
+            default_creds.append(new_cred.strip())
+            show_msg(stdscr, f"Added! Now {len(default_creds)} creds", 3)
+        elif new_cred:
+            show_msg(stdscr, "Format: user:pass", 7)
+            return
+        else:
+            return
+        credentials = default_creds
+    elif cred_choice == "custom":
         cred_str = get_input(stdscr, "user:pass (space-sep)")
         if not cred_str:
             return
         credentials = cred_str.split()
     else:
-        credentials = [
-            "root:root", "root:password", "root:12345", "root:toor",
-            "admin:admin", "admin:password", "admin:12345",
-            "test:test", "oracle:oracle", "postgres:postgres",
-            "pi:raspberry", "pi:pi",
-        ]
+        credentials = default_creds
 
     # ── Drop to raw terminal for output ──
     curses.endwin()
@@ -3848,10 +3917,14 @@ def impacket_menu(stdscr):
             ("Quick (built-in top passwords)", "quick"),
             ("RockYou (full — slower on Pi)", "rockyou"),
             ("Custom wordlist file", "custom"),
+            ("Upload Custom Wordlist", "upload"),
         ])
         if not wl_choice: return None
 
-        if wl_choice == "quick":
+        if wl_choice == "upload":
+            show_upload_wordlist(stdscr, "/usr/share/wordlists")
+            return None
+        elif wl_choice == "quick":
             wordlist = ensure_wordlist()
         elif wl_choice == "rockyou":
             wordlist = ensure_wordlist()  # falls through to rockyou if available
