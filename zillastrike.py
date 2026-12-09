@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.15"
+VERSION = "5.5.16"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -5399,9 +5399,52 @@ def draw_main(stdscr, sel):
         y += 1
     draw_footer(stdscr, h, w); stdscr.refresh()
 
+def _startup_update_check(stdscr):
+    """Check OTA on boot — show popup if update available."""
+    try:
+        h, w = stdscr.getmaxyx()
+        stdscr.clear()
+        draw_header(stdscr, w)
+        stdscr.addstr(2, 2, "Checking for updates...", curses.color_pair(3))
+        stdscr.refresh()
+        info = ota_check()
+        if not info or not info.get("zs_avail"):
+            return  # no update or check failed — silent
+        rv = info["zs_remote"]
+        # Draw centered popup box
+        stdscr.clear()
+        draw_header(stdscr, w)
+        bw = min(w - 4, 30)  # box width
+        bx = max(0, (w - bw) // 2)
+        by = 2
+        lines = [
+            f"{'⬆ Update Available!':^{bw-2}}",
+            f"{'':^{bw-2}}",
+            f"{'v' + rv + ' ready':^{bw-2}}",
+            f"{'':^{bw-2}}",
+            f"{'C=Update  Z=Skip':^{bw-2}}",
+        ]
+        # Top border
+        try: stdscr.addstr(by, bx, "┌" + "─"*(bw-2) + "┐", curses.color_pair(4)|curses.A_BOLD)
+        except curses.error: pass
+        for i, ln in enumerate(lines):
+            try: stdscr.addstr(by+1+i, bx, "│" + ln[:bw-2].ljust(bw-2) + "│", curses.color_pair(4)|curses.A_BOLD)
+            except curses.error: pass
+        # Bottom border
+        try: stdscr.addstr(by+len(lines)+1, bx, "└" + "─"*(bw-2) + "┘", curses.color_pair(4)|curses.A_BOLD)
+        except curses.error: pass
+        stdscr.refresh()
+        # Wait for keypress
+        k = stdscr.getch()
+        if k in (ord('c'), ord('C'), curses.KEY_ENTER, 10, 13):
+            ota_apply_zs(stdscr)
+    except:
+        pass  # never block boot on update check failure
+
 def main(stdscr):
     curses.curs_set(0); init_colors(); ensure_loot()
     first_boot_setup(stdscr)
+    _startup_update_check(stdscr)
     sel = 0
     items = _menu_items()
     while True:
