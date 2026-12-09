@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.9"
+VERSION = "5.5.10"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -4690,6 +4690,11 @@ def exploitdb_menu(stdscr):
             if os.path.isfile("/opt/exploit-database/searchsploit"):
                 subprocess.run("sudo ln -sf /opt/exploit-database/searchsploit /usr/local/bin/searchsploit",
                                shell=True, timeout=10)
+            # Fix .searchsploit_rc to point at correct path
+            rc_file = "/opt/exploit-database/.searchsploit_rc"
+            if os.path.isfile(rc_file):
+                subprocess.run(f"sudo sed -i 's|package_array\\[.*exploitdb.*\\].*=.*|package_array[exploitdb]=\"/opt/exploit-database\"|' {rc_file}",
+                               shell=True, timeout=10)
             if ss_installed():
                 print(f"\033[1;32m[+] searchsploit installed!\033[0m")
             else:
@@ -4720,6 +4725,15 @@ def exploitdb_menu(stdscr):
         if not ss_installed():
             show_msg(stdscr, "searchsploit not installed!", 7)
             continue
+
+        # Auto-install xmllint if missing (needed by searchsploit)
+        try:
+            r = subprocess.run("which xmllint 2>/dev/null", shell=True,
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode != 0:
+                subprocess.run("sudo apt-get install -y libxml2-utils 2>&1 >/dev/null",
+                               shell=True, timeout=60)
+        except: pass
 
         if action == "keyword":
             term = get_input(stdscr, "Search term (e.g. apache 2.4)")
