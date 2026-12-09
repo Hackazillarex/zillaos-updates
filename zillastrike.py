@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.14"
+VERSION = "5.5.15"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -4693,11 +4693,22 @@ def exploitdb_menu(stdscr):
             if os.path.isfile("/opt/exploit-database/searchsploit"):
                 subprocess.run("sudo ln -sf /opt/exploit-database/searchsploit /usr/local/bin/searchsploit",
                                shell=True, timeout=10)
-            # Write correct .searchsploit_rc so path warnings stop
+            # Write correct .searchsploit_rc (needs full section definitions)
             rc_file = "/opt/exploit-database/.searchsploit_rc"
-            rc_content = 'path_array+=("/opt/exploit-database")\n'
+            rc_content = (
+                '## Exploits\n'
+                'files_array+=("files_exploits.csv")\n'
+                'path_array+=("/opt/exploit-database")\n'
+                'name_array+=("Exploit")\n'
+                'package_array+=("exploitdb")\n'
+                '## Shellcodes\n'
+                'files_array+=("files_shellcodes.csv")\n'
+                'path_array+=("/opt/exploit-database")\n'
+                'name_array+=("Shellcode")\n'
+                'package_array+=("exploitdb")\n'
+            )
             try:
-                subprocess.run(f"echo '{rc_content.strip()}' | sudo tee {rc_file} >/dev/null",
+                subprocess.run(f"cat << 'RCEOF' | sudo tee {rc_file} >/dev/null\n{rc_content}RCEOF",
                                shell=True, timeout=10)
             except: pass
             # Also put a copy in home dir (searchsploit checks both)
@@ -4746,21 +4757,38 @@ def exploitdb_menu(stdscr):
                                shell=True, timeout=60)
         except: pass
 
-        # Auto-fix .searchsploit_rc if it has wrong format (kills path warning)
+        # Auto-fix .searchsploit_rc if it has wrong format (needs full sections)
         try:
             rc_file = "/opt/exploit-database/.searchsploit_rc"
+            needs_fix = False
             if os.path.isfile(rc_file):
                 with open(rc_file) as f:
                     rc = f.read()
-                if "package_array" in rc or "path_array" not in rc:
-                    rc_fix = 'path_array+=("/opt/exploit-database")\n'
-                    subprocess.run(f"echo '{rc_fix.strip()}' | sudo tee {rc_file} >/dev/null",
-                                   shell=True, timeout=10)
-                    home_rc = os.path.expanduser("~/.searchsploit_rc")
-                    try:
-                        with open(home_rc, "w") as f:
-                            f.write(rc_fix)
-                    except: pass
+                # Old format uses package_array[exploitdb]= or missing files_array
+                if "package_array[" in rc or "files_array" not in rc:
+                    needs_fix = True
+            else:
+                needs_fix = True
+            if needs_fix:
+                rc_fix = (
+                    '## Exploits\n'
+                    'files_array+=("files_exploits.csv")\n'
+                    'path_array+=("/opt/exploit-database")\n'
+                    'name_array+=("Exploit")\n'
+                    'package_array+=("exploitdb")\n'
+                    '## Shellcodes\n'
+                    'files_array+=("files_shellcodes.csv")\n'
+                    'path_array+=("/opt/exploit-database")\n'
+                    'name_array+=("Shellcode")\n'
+                    'package_array+=("exploitdb")\n'
+                )
+                subprocess.run(f"cat << 'RCEOF' | sudo tee {rc_file} >/dev/null\n{rc_fix}RCEOF",
+                               shell=True, timeout=10)
+                home_rc = os.path.expanduser("~/.searchsploit_rc")
+                try:
+                    with open(home_rc, "w") as f:
+                        f.write(rc_fix)
+                except: pass
         except: pass
 
         if action == "keyword":
