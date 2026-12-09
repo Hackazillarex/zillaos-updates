@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.11"
+VERSION = "5.5.12"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -2982,14 +2982,17 @@ def ota_check():
     remote_zs = info.get("zillastrike_version","0.0.0")
     remote_fw = info.get("dongle_fw_version","0.0.0")
     changelog = info.get("changelog","")
-    zs_update = remote_zs > VERSION
+    def _ver_tuple(v):
+        try: return tuple(int(x) for x in v.split("."))
+        except: return (0,0,0)
+    zs_update = _ver_tuple(remote_zs) > _ver_tuple(VERSION)
     local_fw = "0.0.0"
     vf = DONGLE_FW_PATH + ".version"
     if os.path.exists(vf):
         try:
             with open(vf) as f: local_fw = f.read().strip()
         except: pass
-    fw_update = remote_fw > local_fw
+    fw_update = _ver_tuple(remote_fw) > _ver_tuple(local_fw)
     return {"zs_avail":zs_update, "zs_remote":remote_zs, "fw_avail":fw_update,
             "fw_remote":remote_fw, "fw_local":local_fw, "changelog":changelog}
 
