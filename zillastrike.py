@@ -4,7 +4,7 @@ Beginner-friendly guided pentesting interface for Cardputer Zero.
 """
 import curses, subprocess, os, sys, signal, time, datetime, glob, json, threading, shutil, pty, socket, tempfile, re
 
-VERSION = "5.5.13"
+VERSION = "5.5.14"
 HOSTNAME = "CardZilla"
 LOOT_DIR = "/home/pi/loot"
 LOOT_CATS = ["wifi","wifi/scans","wifi/handshakes","wifi/deauths","nmap","recon","vuln","fuzz","ble","responder","impacket","bloodhound","exploitdb","netexec","routersploit","misc"]
@@ -4744,6 +4744,23 @@ def exploitdb_menu(stdscr):
             if r.returncode != 0:
                 subprocess.run("sudo apt-get install -y libxml2-utils 2>&1 >/dev/null",
                                shell=True, timeout=60)
+        except: pass
+
+        # Auto-fix .searchsploit_rc if it has wrong format (kills path warning)
+        try:
+            rc_file = "/opt/exploit-database/.searchsploit_rc"
+            if os.path.isfile(rc_file):
+                with open(rc_file) as f:
+                    rc = f.read()
+                if "package_array" in rc or "path_array" not in rc:
+                    rc_fix = 'path_array+=("/opt/exploit-database")\n'
+                    subprocess.run(f"echo '{rc_fix.strip()}' | sudo tee {rc_file} >/dev/null",
+                                   shell=True, timeout=10)
+                    home_rc = os.path.expanduser("~/.searchsploit_rc")
+                    try:
+                        with open(home_rc, "w") as f:
+                            f.write(rc_fix)
+                    except: pass
         except: pass
 
         if action == "keyword":
